@@ -267,6 +267,7 @@ const DE = {
   "ต้นฉบับ": "Original",
   "คีย์และจังหวะ": "Tonart & Tempo",
   "คีย์": "Tonart",
+  "ปรับคีย์และความเร็วไม่ได้ ลองเปิดจอหลักที่ localhost บน Mac": "Tonart und Tempo nicht verfügbar. Öffne den Hauptbildschirm auf dem Mac über localhost.",
   "ความเร็ว": "Tempo",
   "ลดคีย์ครึ่งเสียง": "Halbton tiefer",
   "เพิ่มคีย์ครึ่งเสียง": "Halbton höher",

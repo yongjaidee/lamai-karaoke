@@ -814,11 +814,73 @@ const gains = {}, analysers = {};
 const tune = {key: 0, rate: 1};
 const shifters = {tonal: null, drums: null};
 const PV_LAT = 1536 / 44100;  // ตัวปรับคีย์หน่วงเสียงไว้เท่านี้เสมอ (ภาพ/เนื้อเพลงต้องหน่วงตาม)
-let pvOn = false;
+let pvOn = false, pitchFailed = false, pitchLatency = PV_LAT;
+const PITCH_MODULE = "./pitch-worklet.js?v=2";
 function shiftRatios(){ return {tonal: 2 ** (tune.key / 12) / tune.rate, drums: 1 / tune.rate}; }
 function applyTune(){
   const r = shiftRatios();
-  for (const k of ["tonal", "drums"]) shifters[k]?.port.postMessage({ratio: r[k]});
+  for (const k of ["tonal", "drums"]) shifters[k]?.setRatio(r[k]);
+}
+
+async function connectPitch(bus, fallback = false){
+  const paths = ["tonal", "drums"];
+  const next = {};
+  try {
+    if (!fallback && ctx.audioWorklet && typeof AudioWorkletNode === "function") {
+      await ctx.audioWorklet.addModule(PITCH_MODULE);
+      for (const k of paths) {
+        const node = new AudioWorkletNode(ctx, "pitch-shifter", {
+          outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit",
+          processorOptions: {ratio: shiftRatios()[k]}
+        });
+        node.onprocessorerror = () => {
+          if (shifters[k]?.node === node) connectPitch(bus, true);
+        };
+        next[k] = {node, setRatio: ratio => node.port.postMessage({ratio})};
+      }
+    } else {
+      // HTTP network origins may not expose AudioWorklet. Run the same DSP
+      // on the main thread, buffering a larger block to tolerate UI work.
+      const {PitchDSP} = await import(PITCH_MODULE);
+      for (const k of paths) {
+        const dsp = new PitchDSP(shiftRatios()[k]);
+        const node = ctx.createScriptProcessor(2048, 2, 2);
+        node.onaudioprocess = ({inputBuffer: input, outputBuffer: output}) => {
+          dsp.process([input.getChannelData(0), input.getChannelData(1)],
+                      [output.getChannelData(0), output.getChannelData(1)]);
+        };
+        next[k] = {node, setRatio: ratio => dsp.setRatio(ratio)};
+      }
+      pitchLatency = PV_LAT + next.tonal.node.bufferSize / ctx.sampleRate;
+    }
+    for (const k of paths) {
+      bus[k].disconnect();
+      shifters[k]?.node.disconnect();
+      bus[k].connect(next[k].node);
+      next[k].node.connect(masterGain);
+      shifters[k] = next[k];
+    }
+    pvOn = true;
+    applyTune();
+  } catch (e) {
+    if (!fallback && ctx.audioWorklet && typeof AudioWorkletNode === "function") return connectPitch(bus, true);
+    console.warn("ปรับคีย์ไม่ได้", e);
+    for (const k of paths) {
+      bus[k].disconnect();
+      shifters[k]?.node.disconnect();
+      shifters[k] = null;
+      bus[k].connect(masterGain);
+    }
+    pvOn = false; pitchFailed = true;
+    tune.key = 0;
+    const changedRate = tune.rate !== 1;
+    const at = player.pos();
+    tune.rate = 1;
+    if (changedRate && player.playing) play(at);
+    toast("ปรับคีย์และความเร็วไม่ได้ ลองเปิดจอหลักที่ localhost บน Mac");
+    renderTune(); pushStateSoon();
+  }
+  if (player.playing) video.sync(true);
 }
 
 function ensureAudio(){
@@ -830,17 +892,7 @@ function ensureAudio(){
   masterGain.connect(ctx.destination);
   const bus = {tonal: ctx.createGain(), drums: ctx.createGain()};
   for (const b of Object.values(bus)) b.connect(masterGain);
-  ctx.audioWorklet?.addModule("pitch-worklet.js").then(() => {
-    for (const k of ["tonal", "drums"]) {
-      const n = new AudioWorkletNode(ctx, "pitch-shifter", {numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
-                                                               channelCount: 2, channelCountMode: "explicit",
-                                                               processorOptions: {ratio: shiftRatios()[k]}});
-      bus[k].disconnect(); bus[k].connect(n); n.connect(masterGain);
-      shifters[k] = n;
-    }
-    pvOn = true; applyTune();
-    if (player.playing) video.sync(true);
-  }).catch((e) => console.warn("ปรับคีย์ไม่ได้", e));
+  connectPitch(bus);
   for (const s of STEMS) {
     gains[s.id] = ctx.createGain();
     gains[s.id].connect(s.id === "drums" ? bus.drums : bus.tonal);
@@ -971,7 +1023,9 @@ function meterLoop(){
 const TUNE_KEY = 6, TUNE_RATE = [0.8, 1.2];
 let lastTuneSent = -Infinity;
 const keyText = (k) => k ? (k > 0 ? "+" : "−") + Math.abs(k) : "0";
+function tuningUnavailable(){ return REMOTE ? hub.state?.tune?.available === false : pitchFailed; }
 function setTune(t){
+  if (tuningUnavailable()) return;
   const key = Math.max(-TUNE_KEY, Math.min(TUNE_KEY, Math.round(t.key ?? tune.key)));
   const rate = Math.max(TUNE_RATE[0], Math.min(TUNE_RATE[1], Math.round((t.rate ?? tune.rate) * 20) / 20));
   if (REMOTE) {
@@ -994,12 +1048,13 @@ function setTune(t){
 }
 function renderTune(){
   const k = $("keyVal"), r = $("rateVal");
-  k.textContent = keyText(tune.key); k.classList.toggle("mod", !!tune.key);
-  r.textContent = tune.rate.toFixed(2) + "×"; r.classList.toggle("mod", tune.rate !== 1);
-  document.querySelector('#tune [data-t=key][data-d="-1"]').disabled = tune.key <= -TUNE_KEY;
-  document.querySelector('#tune [data-t=key][data-d="1"]').disabled = tune.key >= TUNE_KEY;
-  document.querySelector('#tune [data-t=rate][data-d="-1"]').disabled = tune.rate <= TUNE_RATE[0];
-  document.querySelector('#tune [data-t=rate][data-d="1"]').disabled = tune.rate >= TUNE_RATE[1];
+  const unavailable = tuningUnavailable();
+  k.textContent = unavailable ? "—" : keyText(tune.key); k.classList.toggle("mod", !!tune.key);
+  r.textContent = unavailable ? "—" : tune.rate.toFixed(2) + "×"; r.classList.toggle("mod", tune.rate !== 1);
+  document.querySelector('#tune [data-t=key][data-d="-1"]').disabled = unavailable || tune.key <= -TUNE_KEY;
+  document.querySelector('#tune [data-t=key][data-d="1"]').disabled = unavailable || tune.key >= TUNE_KEY;
+  document.querySelector('#tune [data-t=rate][data-d="-1"]').disabled = unavailable || tune.rate <= TUNE_RATE[0];
+  document.querySelector('#tune [data-t=rate][data-d="1"]').disabled = unavailable || tune.rate >= TUNE_RATE[1];
   const g = $("guideBtn"), gs = REMOTE ? hub.state?.guide || {} : {on: guide.on, active: guide.active};
   g.setAttribute("aria-pressed", !!gs.on);
   g.classList.toggle("helping", !!gs.active);
@@ -1092,7 +1147,7 @@ const player = {
   // ตำแหน่งที่ "ได้ยิน" อยู่ (หักเวลาที่ตัวปรับคีย์หน่วงไว้) ใช้กับภาพและเนื้อเพลง
   heard(){
     const p = this.pos();
-    return !REMOTE && this.playing && pvOn ? Math.max(0, p - PV_LAT * tune.rate) : p;
+    return !REMOTE && this.playing && pvOn ? Math.max(0, p - pitchLatency * tune.rate) : p;
   },
 };
 
@@ -1438,7 +1493,7 @@ async function openSong(item){
   lastStatus = null;
   player.song = {id: item.id, duration: item.duration || 0, n_chunks: 0, chunk_sec: 10, ready: new Set(), stage: "queued"};
   rememberPlayed(item.id); queue.randomNext = null; markQueued(); player.sungFor = null; player.heardSec = 0;
-  tune.key = store.get("keys", {})[item.id] || 0; tune.rate = 1; applyTune(); renderTune();
+  tune.key = pitchFailed ? 0 : (store.get("keys", {})[item.id] || 0); tune.rate = 1; applyTune(); renderTune();
   if (tune.key) toast(`ใช้คีย์ ${keyText(tune.key)} ที่ตั้งไว้ครั้งก่อนกับเพลงนี้`, {action: "ใช้คีย์ปกติ", run: () => setTune({key: 0})});
   player.decoded.clear(); player.loading.clear(); player.pausedPos = 0;
   failures.clear(); player.loadError = false;
@@ -2782,7 +2837,7 @@ function playerState(){
                thumbnail: m.thumbnail || `https://i.ytimg.com/vi/${s.id}/mqdefault.jpg`} : null,
     playing: player.playing, waiting: player.waiting, autoplay, pos: s ? player.heard() : 0, view: sharedView(),
     n_chunks: s?.n_chunks || 0, ready: s ? [...s.ready] : [], stage: s?.stage || null,
-    mix, status, lyricsOffset: lyrics.offset, tune: {key: tune.key, rate: tune.rate}, rate: player.playing ? tune.rate : 1,
+    mix, status, lyricsOffset: lyrics.offset, tune: {key: tune.key, rate: tune.rate, available: !pitchFailed}, rate: player.playing ? tune.rate : 1,
     guide: {on: guide.on, active: guide.active}, queue: queue.items, random: queue.random, randomSrc: queue.src, randomNext: queue.randomNext,
     needsTap: !!(ctx && ctx.state !== "running" && (player.playing || player.waiting || autoplay)),
   };

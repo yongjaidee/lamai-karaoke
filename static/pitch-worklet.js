@@ -85,15 +85,19 @@ class Channel {
   }
 }
 
-class PitchShifter extends AudioWorkletProcessor {
-  constructor(opt){
-    super();
-    const r0 = +opt?.processorOptions?.ratio;
-    this.ratio = r0 > 0.25 && r0 < 4 ? r0 : 1; this.rover = LAT; this.ch = [new Channel(), new Channel()];
-    this.port.onmessage = (e) => { const r = +e.data?.ratio; if (r > 0.25 && r < 4) this.ratio = r; };
+// Shared by the audio thread and the HTTP player fallback.
+export class PitchDSP {
+  constructor(ratio){
+    this.ratio = 1;
+    this.setRatio(ratio);
+    this.rover = LAT;
+    this.ch = [new Channel(), new Channel()];
   }
-  process(inputs, outputs){
-    const inp = inputs[0], out = outputs[0], n = out[0].length;
+  setRatio(ratio){
+    if (Number.isFinite(ratio) && ratio > 0.25 && ratio < 4) this.ratio = ratio;
+  }
+  process(inp, out){
+    const n = out[0].length;
     const bypass = Math.abs(this.ratio - 1) < 1e-4;
     let rover = this.rover;
     for (let i = 0; i < n; i++) {
@@ -107,7 +111,19 @@ class PitchShifter extends AudioWorkletProcessor {
       if (++rover >= N) { rover = LAT; for (const C of this.ch) C.frame(this.ratio); }
     }
     this.rover = rover;
-    return true;
   }
 }
-registerProcessor("pitch-shifter", PitchShifter);
+
+if (typeof registerProcessor === "function") {
+  registerProcessor("pitch-shifter", class extends AudioWorkletProcessor {
+    constructor(opt){
+      super();
+      this.dsp = new PitchDSP(opt.processorOptions?.ratio);
+      this.port.onmessage = e => this.dsp.setRatio(e.data?.ratio);
+    }
+    process(inputs, outputs){
+      this.dsp.process(inputs[0], outputs[0]);
+      return true;
+    }
+  });
+}
