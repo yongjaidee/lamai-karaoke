@@ -121,6 +121,8 @@ aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-
 @media (hover:none){.item .del{opacity:1}}
 .empty{color:var(--dim);padding:32px 18px;text-align:center;font-size:14px}
 .foot{padding:12px 16px;border-top:1px solid var(--line);font:12px var(--f-body);font-variant-numeric:tabular-nums;color:var(--dim);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.foot .storage{display:flex;justify-content:space-between;flex-basis:100%;flex-wrap:wrap;gap:4px 8px}
+.foot .storage .protected{color:var(--accent)}
 .foot .limit{margin-left:auto;display:flex;align-items:center;gap:6px}
 .foot select{background:rgb(var(--ink) / .06);border:1px solid var(--line);border-radius:8px;padding:3px 6px;font:12px var(--f-body);color:var(--fg)}
 .usage-bar{flex-basis:100%;height:4px;border-radius:2px;background:rgb(var(--ink) / .08);overflow:hidden}
@@ -186,8 +188,8 @@ main{min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);g
 .lyrics{flex:1;min-width:0;height:calc(var(--vw) * 9 / 16);background:var(--panel);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--line);border-radius:var(--r);display:flex;flex-direction:column;overflow:hidden}
 .lyrics-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:10px 12px 10px 16px;border-bottom:1px solid var(--line);font-size:12px;color:var(--dim)}
 .lyrics-head b{font:600 12px var(--f-body);color:var(--dim);margin-right:auto}
-.lyrics-head button{background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font:12px var(--f-body);font-variant-numeric:tabular-nums;color:var(--dim);transition:border-color .15s,color .15s}
-.lyrics-head button:hover{border-color:var(--line-2);color:var(--fg)}
+.lyrics-head :is(button,a){text-decoration:none;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font:12px var(--f-body);font-variant-numeric:tabular-nums;color:var(--dim);transition:border-color .15s,color .15s}
+.lyrics-head :is(button,a):hover{border-color:var(--line-2);color:var(--fg)}
 .lyrics-body{flex:1;min-height:0;overflow:hidden;position:relative;padding:12px 22px;mask-image:linear-gradient(transparent,#000 16%,#000 84%,transparent);-webkit-mask-image:linear-gradient(transparent,#000 16%,#000 84%,transparent)}
 .lyrics-track{transition:transform .45s cubic-bezier(.2,.7,.2,1)}
 .lyric{font:500 19px/1.45 var(--f-display);color:var(--faint);padding:6px 0;transition:color .25s,opacity .25s;transform-origin:left center}
@@ -197,18 +199,33 @@ main{min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);g
 @keyframes cdin{from{opacity:0}}
 .lyric.now{color:var(--fg);font-size:25px;font-weight:600}
 .lyric .w.done{color:var(--accent)}
-.lyrics-track .lyric{cursor:pointer}
+.lyrics-track .lyric[data-i]{cursor:pointer}
 .lyrics-track .lyric:not(.now):hover{color:var(--dim)}
 .lyrics-track.linemode .lyric.now{color:var(--accent)}
 body.big .lyrics-track.linemode .lyric.now{color:#ff5c8a}
 .lyric .w.part{background:linear-gradient(90deg,var(--accent) var(--p),var(--fg) var(--p));-webkit-background-clip:text;background-clip:text;color:transparent}
 .lyrics-msg{color:var(--dim);font-size:14px;padding:20px 4px;display:grid;gap:10px}
 .lyrics-body.finding{overflow:auto;mask-image:none;-webkit-mask-image:none;padding:14px 16px}
+.lyrics-head:has(#lyricsBack:not([hidden])) > :not(b,#lyricsBack,#pasteOpen,#googleLyrics){display:none}
+.lyrics-head #lyricsBack{color:var(--accent);font-weight:600}
 .lyr-find{display:grid;gap:10px}
 .lyr-find p{margin:0;font-size:13px;color:var(--dim)}
 .lyr-find form{display:flex;gap:6px}
 .lyr-find input{flex:1;min-width:0;background:rgb(var(--ink) / .06);border:1px solid var(--line);border-radius:999px;padding:8px 14px}
 .lyr-find input:focus{outline:none;border-color:var(--accent)}
+#pasteDialog{width:min(94vw,580px);max-width:94vw;max-height:92dvh;padding:clamp(14px,4vw,24px)}
+#pasteForm{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#pasteSong{font-size:14px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pasteForm textarea{font:16px/1.6 var(--f-body);color:var(--fg);background:rgb(var(--ink) / .05);padding:10px 12px;border:1px solid var(--line);border-radius:12px;width:100%;min-width:0}
+#pasteForm textarea{height:clamp(110px,37dvh,360px);resize:vertical}
+#pasteForm textarea:focus{outline:2px solid var(--accent)}
+#pasteForm .actions{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+#pasteForm .btn{font-size:14px}
+.lyrics-head #googleLyrics,.lyrics-head #pasteOpen{color:var(--accent)}
+#pasteCount{font-size:13px}
+#pasteError{color:var(--err);font-size:13px}
+#pasteError:empty{display:none}
+#pasteCancel{margin-left:auto}
 .lyr-cands{display:grid;gap:4px}
 .lyr-cand{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;text-align:left;padding:9px 12px;border:1px solid transparent;border-radius:10px;background:none;transition:background .15s,border-color .15s}
 .lyr-cand:hover,.lyr-cand:focus-visible{background:var(--panel-2);border-color:var(--line)}
@@ -578,14 +595,18 @@ body.big .divider,#lyricsSize{display:none}
     <div class="foot" id="libFoot" hidden>
       <span id="libUsage"></span>
       <label class="limit">จำกัดที่
-        <select id="libLimit" aria-label="ขนาดคลังสูงสุด">
+        <select id="libLimit" aria-label="ขนาดแคชเพลงทั่วไปสูงสุด">
           <option value="1">1 GB</option><option value="2">2 GB</option><option value="5">5 GB</option>
           <option value="10">10 GB</option><option value="20">20 GB</option><option value="50">50 GB</option>
           <option value="0">ไม่จำกัด</option>
         </select>
       </label>
+      <div class="storage">
+        <span>แคชเพลงทั่วไป <b id="cacheUsage"></b></span>
+        <span class="protected" title="เพลงโปรดไม่นับรวมในเพดาน">♥ <span>เพลงโปรด</span> <b id="favUsage"></b></span>
+      </div>
       <div class="usage-bar"><i id="libBar"></i></div>
-      <div class="hint" id="libHint" hidden>เกินเพดานแล้วจะลบเพลงที่ไม่ได้เปิดนานที่สุดเอง เปิดใหม่ได้เสมอ (รอแยกเสียงใหม่ ~6 วิ)</div>
+      <div class="hint" id="libHint" hidden>เมื่อแคชเต็ม จะลบเฉพาะเสียงและวิดีโอของเพลงทั่วไปที่ไม่ได้เปิดนานที่สุด เก็บเนื้อเพลงและเวลาไว้</div>
     </div>
     <details class="model" id="modelBox" hidden>
       <summary><span>โมเดลแยกเสียง</span><b id="modelName"></b><span class="st" id="modelSt"></span></summary>
@@ -595,6 +616,26 @@ body.big .divider,#lyricsSize{display:none}
     <button class="mini redo" id="redoBtn" hidden>แยกเพลงที่เล่นอยู่ใหม่ด้วยโมเดลที่เลือก</button>
   </aside>
 
+  <dialog class="qr" id="pasteDialog" aria-labelledby="pasteTitle">
+    <form id="pasteForm">
+      <div>
+        <h2 id="pasteTitle">วางเนื้อเพลง</h2>
+        <div id="pasteSong" translate="no"></div>
+      </div>
+      <div class="actions">
+        <button id="pasteSync" type="button" class="btn primary">วางจากคลิปบอร์ดและซิงก์</button>
+      </div>
+      <textarea id="pasteText" required maxlength="30000" spellcheck="false" placeholder="วางเนื้อเพลงหรือ LRC ที่นี่" aria-label="เนื้อเพลง / LRC" autofocus></textarea>
+      <div class="actions">
+        <span id="pasteCount"></span>
+      </div>
+      <div id="pasteError" role="alert"></div>
+      <div class="actions">
+        <button type="button" class="btn" id="pasteCancel">ยกเลิก</button>
+        <button type="submit" class="btn primary" id="pasteSave">บันทึกและซิงก์</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="qr" id="qrDlg" aria-labelledby="qrTitle">
     <h2 id="qrTitle">ใช้มือถือเป็นรีโมต</h2>
     <div class="randsrc qrvia" id="qrVia" role="radiogroup" aria-label="วิธีเชื่อมต่อมือถือ">
@@ -627,11 +668,22 @@ body.big .divider,#lyricsSize{display:none}
       <div class="lyrics">
         <div class="lyrics-head">
           <b>เนื้อเพลง</b>
+          <span id="lyricSource"></span>
           <span id="offsetLabel"></span>
           <button id="wipeBtn" title="ไฮไลต์เนื้อที่กำลังร้อง: อัตโนมัติ = ทีละคำเมื่อจับจังหวะได้มั่นใจ ไม่งั้นทั้งบรรทัด"></button>
           <button id="offMinus" title="เนื้อเพลงเร็วขึ้น 0.5 วินาที">−0.5s</button>
           <button id="offPlus" title="เนื้อเพลงช้าลง 0.5 วินาที">+0.5s</button>
+          <a id="googleLyrics" target="_blank" rel="noopener noreferrer" hidden>หาเนื้อเพลงที่ Google</a>
+          <button id="pasteOpen" aria-haspopup="dialog">วางเนื้อเพลง</button>
+          <button id="lyricsBack" hidden>กลับไปที่เนื้อเพลง</button>
           <button id="lyricsFind" title="ค้นหาเนื้อเพลงใหม่">ค้นหา</button>
+        </div>
+        <div class="lyrics-body finding" id="lyricsSearch" hidden>
+          <div class="lyr-find">
+            <p>เปลี่ยนเนื้อเพลง · เลือกจากรายการ หรือพิมพ์ "ศิลปิน ชื่อเพลง"</p>
+            <form id="lyrForm"><input id="lyrQ" type="search" autocomplete="off" placeholder="ชื่อเพลง ศิลปิน หรือ URL (Siamzone)" aria-label="ค้นหาเนื้อเพลง"><button class="btn">ค้นหา</button></form>
+            <div class="lyr-cands" id="lyrCands" role="list"></div>
+          </div>
         </div>
         <div class="lyrics-body" id="lyricsBody"><div class="lyrics-msg">เนื้อเพลงจะขึ้นตรงนี้เมื่อเลือกเพลง</div></div>
       </div>
@@ -1256,13 +1308,13 @@ function drawReady(){
 // Space = เล่น/หยุด ทุกที่ ยกเว้นช่องพิมพ์ข้อความ (slider ใช้ได้)
 const typing = (el) => el.matches("textarea, input:not([type=range]):not([type=button])");
 document.addEventListener("keydown", (e) => {
-  if (e.code !== "Space" || typing(e.target)) return;
+  if (e.code !== "Space" || typing(e.target) || $("pasteDialog").open) return;
   e.preventDefault();
   if (!e.repeat) togglePlay();
 });
 // F = จอใหญ่, Esc = ออก (กรณีเบราว์เซอร์ไม่ได้เข้าเต็มจอจริง เช่น iPad)
 document.addEventListener("keydown", (e) => {
-  if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey || REMOTE) return;
+  if ($("pasteDialog").open || typing(e.target) || e.metaKey || e.ctrlKey || e.altKey || REMOTE) return;
   if (e.key === "f" || e.key === "F") setBig(!document.body.classList.contains("big"));
   else if (e.key === "Escape" && document.body.classList.contains("big")) setBig(false);
 });
@@ -1280,7 +1332,10 @@ function renderStatus(){
   if (!s) { el.innerHTML = ""; return; }
   const parts = [];
   const stageText = {
-    queued: "เข้าคิว…", downloading: "กำลังดึงเสียงจาก YouTube…",
+    queued: "เข้าคิว…",
+    downloading: s.download_attempt > 1
+      ? `กำลังลองดาวน์โหลดจาก YouTube อีกครั้ง (${Number(s.download_attempt)}/${Number(s.download_limit)})…`
+      : "กำลังดึงเสียงจาก YouTube…",
     separating: `กำลังแยกเสียงด้วย AI ${s.ready.length}/${s.n_chunks} ช่วง`,
     done: "", error: "ผิดพลาด",  // แยกครบแล้วไม่ต้องบอกค้างไว้
   }[s.stage];
@@ -1405,6 +1460,9 @@ async function openSong(item){
 }
 function showMeta(m){
   player.meta = m;
+  const query = googleLyricsQuery(m);
+  $("googleLyrics").hidden = !query;
+  if (query) $("googleLyrics").href = "https://www.google.com/search?q=" + encodeURIComponent(query);
   $("nowTitle").textContent = m.title || "";
   const who = m.singer ? String(m.singer).slice(0, 24) : "";
   $("nowSub").textContent = [who && `ร้องโดย ${who}`, m.channel, m.duration ? fmt(m.duration) : ""].filter(Boolean).join(" · ");
@@ -1588,7 +1646,9 @@ const lyrics = {
   act: null, actFps: 20, actFor: null, actTimer: null, base: null, conf: null, shift: 0, sync: null, syncState: null, syncTimer: null,
   reset(){
     clearTimeout(nudgeOffset.t); nudgeOffset.t = null; clearTimeout(findTimer); lyrFindCtl?.abort();
-    lastNudge = -Infinity; this.lrc = null; this.finder = null;
+    closePaste(); this.importResult = null;
+    lastNudge = -Infinity; this.lrc = null; this.finder = null; this.draft = null; this.source = ""; $("lyricSource").textContent = "";
+    showFinder(false);
     $("lyricsBody").classList.remove("finding");
     this.lines = []; this.offset = 0; this.loadedFor = null; this.idx = -1;
     this.act = null; this.actFor = null; this.base = null; this.conf = null; this.shift = 0; this.actComplete = false;
@@ -1600,7 +1660,9 @@ const wordSeg = (() => { try { return new Intl.Segmenter("th", {granularity: "wo
 const graphSeg = (() => { try { return new Intl.Segmenter("th", {granularity: "grapheme"}); } catch { return null; } })();
 function splitWords(text){
   const parts = wordSeg ? [...wordSeg.segment(text)].map(s => s.segment) : [text];
-  return parts.map(p => ({text: p, w: p.trim() ? (graphSeg ? [...graphSeg.segment(p)].length : p.length) : 0}));
+  // Match server._chars positions even when Whisper splits a Thai word into tokens.
+  return parts.map(p => ({text: p, w: p.trim() ? (graphSeg ? [...graphSeg.segment(p)].length : p.length) : 0,
+    chars: [...p.toLowerCase().replace(/[\s่้๊๋์ํ็ฺ.,!?'"()\[\]{}:;…“”‘’~♪-]/gu, "")].length}));
 }
 
 /* เสียงร้องจริงจากช่องเสียงร้องที่แยกแล้ว: ใช้ (1) ย้อมสีตามที่ร้องจริง (2) จับเวลาเนื้อเพลงให้ตรงอัตโนมัติ */
@@ -1620,21 +1682,24 @@ async function loadActivity(id){
   }
 }
 // เวลาบรรทัดจาก AI ฟังเสียงร้อง (Whisper) ถ้ายังไม่เสร็จถามใหม่เป็นระยะ
-async function loadSync(id){
+async function loadSync(id, since = 0){
   const lines = lyrics.lines;
   clearTimeout(lyrics.syncTimer);
   try {
-    const r = await api(`/api/songs/${id}/lyrics/sync`);
+    const {preview, ...r} = await api(`/api/songs/${id}/lyrics/sync?since=${since}`);
     if (lines !== lyrics.lines || !lines.length) return;
     lyrics.syncState = r;
     if (r.state === "done") {
       if (r.starts && r.starts.length === lyrics.lines.length) { lyrics.sync = r; lyrics.base = null; rebase(); lyrics.idx = -2; }
-      else alignLyrics();  // AI จับคู่เนื้อไม่ได้ (เช่น เนื้อคนละเพลง) ใช้วิธีเดิม
+      else { lyrics.sync = null; alignLyrics(); }  // AI จับคู่เนื้อไม่ได้ (เช่น เนื้อคนละเพลง) ใช้วิธีเดิม
     } else if (["waiting", "queued", "running"].includes(r.state)) {
-      lyrics.syncTimer = setTimeout(() => loadSync(id), r.state === "waiting" ? 10000 : 3000);
+      if (preview?.aligned?.starts.length === lines.length) {
+        lyrics.sync = preview.aligned; lyrics.base = null; lyrics.idx = -2;
+      }
+      lyrics.syncTimer = setTimeout(() => loadSync(id, r.revision), 1000);
     }
     updateOffsetLabel(); pushStateSoon();
-  } catch { if (lines === lyrics.lines) lyrics.syncTimer = setTimeout(() => loadSync(id), 10000); }
+  } catch { if (lines === lyrics.lines) lyrics.syncTimer = setTimeout(() => loadSync(id, since), 3000); }
 }
 function actAt(f){ const v = lyrics.act?.[f]; return v == null ? 0 : v; }
 function actSum(a, b){ let s = 0; for (let f = Math.max(0, a); f < b; f++) s += actAt(f); return s; }
@@ -1740,7 +1805,7 @@ function lyricsShift(){
 function lineTime(i){ const st = lineStarts(); return (st ? st[i] : lyrics.lines[i].t + (lyrics.shift ?? 0)) + lyrics.offset; }
 function saveOffset(){
   clearTimeout(nudgeOffset.t); nudgeOffset.t = null;
-  if (REMOTE || !player.song) return;
+  if (REMOTE || !player.song || lyrics.source === "Whisper") return;
   const id = player.song.id, body = {offset: lyrics.offset, shift: lyricsShift()};
   lyrics.shift = body.shift;
   api(`/api/songs/${id}/lyrics/offset`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}).catch(() => {});
@@ -1752,6 +1817,19 @@ if (!WIPES[wipePref]) wipePref = "auto";
 function wordWipe(){ return wipePref === "word" || (wipePref === "auto" && !!lineStarts()); }
 
 // ความคืบหน้าของบรรทัดปัจจุบัน 0..1: เดินตามปริมาณเสียงร้องจริง ไม่ใช่ตามเวลาเฉย ๆ
+function whisperPosition(segments, time, length){
+  let last = 0, position = 0;
+  for (const [start, end, from, to] of segments) {
+    if (time < start) {
+      // Hold through pauses. Only interpolate when text was missed between tokens.
+      if (!position || position === from) return position;
+      return position + (from - position) * (time - last) / (start - last);
+    }
+    if (time < end) return from + (to - from) * (time - start) / (end - start);
+    last = end; position = to;
+  }
+  return length;
+}
 function lineProgress(i, p){
   const L = lyrics.lines;
   const start = lineTime(i);
@@ -1781,53 +1859,244 @@ function setLrc(lrc){
   lyrics.lrc = lrc;
   lyrics.lines = parseLRC(lrc).map(l => ({...l, words: splitWords(l.text)}));
 }
-async function loadLyrics(q, id){
+function displayLyrics(s, r){
+  clearTimeout(nudgeOffset.t); nudgeOffset.t = null; clearTimeout(lyrics.syncTimer);
+  lyrics.offset = r.offset || 0; lyrics.shift = r.shift ?? 0; lyrics.base = null; lyrics.conf = null;
+  lyrics.sync = r.aligned || null; lyrics.syncState = null;
+  lyrics.source = r.source || (r.lrc ? "LRCLIB" : "");
+  setLrc(r.lrc || "");
+  lyrics.draft = lyrics.lines.length ? null : {text: r.plain || "", errors: r.errors || [], state: "waiting"};
+  renderLyrics(); pushStateSoon();
+  if (lyrics.draft) { pollDraft(s, lyrics.draft, r.retryWithVocals); return; }
+  if (lyrics.source === "Whisper") {
+    lyrics.sync ??= {starts: lyrics.lines.map(l => l.t)};
+  } else loadSync(s.id);
+  if (lyrics.actFor !== s.id) loadActivity(s.id);
+  else if (lyrics.actComplete) alignLyrics();
+  updateOffsetLabel();
+}
+async function pollDraft(song, draft, retryWithVocals, since = 0){
+  let result;
+  try { result = await api(`/api/songs/${song.id}/lyrics/sync?fallback=true&since=${since}`); }
+  catch {
+    if (player.song === song && lyrics.draft === draft)
+      lyrics.syncTimer = setTimeout(() => pollDraft(song, draft, retryWithVocals, since), 3000);
+    return;
+  }
+  if (player.song !== song || lyrics.draft !== draft) return;
+  if (result.lyrics) {
+    if (retryWithVocals && result.lyrics.source === "Whisper") {
+      // A first play can finish the initial lookup before vocals are available.
+      try {
+        const retry = await api(`/api/songs/${song.id}/lyrics`);
+        if (retry.found) result.lyrics = retry;
+      } catch { /* keep the local transcript */ }
+      if (player.song !== song || lyrics.draft !== draft) return;
+    }
+    displayLyrics(song, result.lyrics); return;
+  }
+  draft.state = result.state;
+  if (["waiting", "queued", "running"].includes(result.state)) {
+    const preview = result.preview;
+    lyrics.syncState = {state: result.state, progress: result.progress};
+    if (preview?.lrc) {
+      draft.tail = preview.tail || [];
+      lyrics.sync = preview.aligned;
+      lyrics.source = preview.source || lyrics.source;
+      setLrc(preview.lrc);
+      renderLyrics();
+    }
+    lyrics.syncTimer = setTimeout(() => pollDraft(song, draft, retryWithVocals, result.revision), 1000);
+  } else if (lyrics.lines.length) {
+    // An inconclusive final match must not leave a provisional clock active.
+    setLrc(""); lyrics.sync = lyrics.syncState = null; renderLyrics();
+  }
+  renderDraftStatus(); pushStateSoon();
+}
+function renderDraftStatus(){
+  if (lyrics.lines.length) { updateOffsetLabel(); return; }
+  const d = lyrics.draft;
+  const message = ["waiting", "queued", "running"].includes(d.state)
+    ? "รอ AI ฟังเสียงร้อง · กดค้นหาเพื่อเลือกเนื้อเพลงเอง"
+    : "AI จับเวลาไม่ได้ · กดค้นหาเพื่อเลือกเนื้อเพลงอื่น";
+  $("draftStatus").textContent = message;
+  $("draftErrors").textContent = d.errors.length ? "⚠ " + d.errors.join(", ") : "";
+}
+function googleLyricsQuery(m){
+  const artist = (m.artist || "").trim(), track = (m.track || "").trim();
+  const title = (m.title || "").replace(/[\[(【][^\])】]*(?:official|video|m\/?v|lyrics?|audio|karaoke|คาราโอเกะ)[^\])】]*[\])】]/gi, " ").trim();
+  // Some uploads only identify the artist in the video title.
+  const song = artist && track ? track : title || track;
+  if (!song) return "";
+  const who = artist || (/\s[-–—|]\s/.test(song) ? "" : (m.channel || "").replace(/ - Topic$/i, "").trim());
+  const prefix = who && (track && artist || !song.toLowerCase().includes(who.toLowerCase())) ? who + " " : "";
+  return (prefix + song + " lyric").replace(/\s+/g, " ");
+}
+const pasteDialog = $("pasteDialog"), pasteText = $("pasteText");
+let pasteSong = null, pasteRequest = null, pasteTimer;
+function updatePaste(){
+  const lines = pasteText.value.split(/\r?\n/).filter(line => line.trim()).length;
+  $("pasteCount").textContent = lines ? lines + " บรรทัด" : "";
+  $("pasteSync").hidden = !!pasteText.value.trim() || !navigator.clipboard?.readText;
+  $("pasteError").textContent = "";
+}
+function openPaste(text = ""){
+  if (!player.song || pasteDialog.open) return;
+  clearTimeout(findTimer);
+  pasteSong = player.song;
+  $("pasteSong").textContent = $("nowTitle").textContent || player.song.id;
+  pasteText.value = text;
+  updatePaste();
+  pasteDialog.showModal();
+  pasteText.focus();
+}
+function closePaste(){
+  clearTimeout(pasteTimer);
+  pasteRequest = pasteSong = null;
+  if (pasteDialog.open) pasteDialog.close();
+  $("pasteForm").reset();
+  $("pasteSave").disabled = $("pasteCancel").disabled = false;
+  pasteText.readOnly = false;
+}
+function finishPaste(result){
+  if (!pasteRequest || result?.request !== pasteRequest) return;
+  if (result.ok) { closePaste(); return; }
+  clearTimeout(pasteTimer); pasteRequest = null;
+  $("pasteSave").disabled = $("pasteCancel").disabled = false;
+  pasteText.readOnly = false;
+  $("pasteError").textContent = "บันทึกไม่ได้ ตรวจสอบเนื้อเพลง";
+}
+$("pasteCancel").onclick = closePaste;
+pasteDialog.oncancel = e => { e.preventDefault(); if (!pasteRequest) closePaste(); };
+$("pasteOpen").onclick = () => openPaste();
+pasteText.oninput = updatePaste;
+pasteText.onkeydown = e => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("pasteForm").requestSubmit(); }
+};
+// Never let a multiline paste into lyric search become an external provider query.
+document.addEventListener("paste", e => {
+  if (!player.song || document.querySelector("dialog[open]") || e.target.isContentEditable) return;
+  if (e.target !== $("lyrQ") && e.target.matches("input,textarea")) return;
+  const text = e.clipboardData?.getData("text/plain")?.trim();
+  if (!text?.includes("\n")) return;
+  e.preventDefault(); openPaste(text);
+});
+$("pasteSync").onclick = async () => {
+  const song = pasteSong;
+  let text = "";
+  try { text = (await navigator.clipboard.readText()).trim(); } catch { /* native paste remains available */ }
+  if (!pasteDialog.open || pasteSong !== song || pasteText.value.trim()) return;
+  pasteText.focus();
+  if (!text || /^https?:/i.test(text)) { $("pasteError").textContent = "กรุณาวางเนื้อเพลง"; return; }
+  pasteText.value = text; updatePaste();
+  if (text.includes("\n")) $("pasteForm").requestSubmit();
+};
+$("pasteForm").onsubmit = e => {
+  e.preventDefault();
+  if (pasteRequest || !pasteSong || player.song !== pasteSong) return;
+  const text = pasteText.value.trim();
+  if (!text || /^https?:/i.test(text)) { $("pasteError").textContent = "กรุณาวางเนื้อเพลง"; return; }
+  if (text.length > 30000) { $("pasteError").textContent = "เนื้อเพลงยาวเกิน 30,000 ตัวอักษร"; return; }
+  if (REMOTE && !hub.presence?.has_main) { $("pasteError").textContent = "ไม่พบจอหลัก"; return; }
+  const request = pasteRequest = Date.now() + "-" + Math.random();
+  $("pasteSave").disabled = $("pasteCancel").disabled = true;
+  pasteText.readOnly = true;
+  $("pasteError").textContent = "";
+  pasteTimer = setTimeout(() => finishPaste({request, ok:false}), 15000);
+  loadLyrics(null, null, {text, request});
+};
+function reportImport(request, ok){
+  lyrics.importResult = {request, ok};
+  finishPaste(lyrics.importResult);
+  pushStateSoon();
+}
+async function loadLyrics(q, id, pasted){
   const s = player.song; if (!s) return;
-  if (REMOTE) return remoteCmd("selectLyrics", {song: s.id, id});
-  if (lyrics.pending === s) return;
+  if (REMOTE) return pasted ? remoteCmd("importLyrics", {song: s.id, ...pasted}) : remoteCmd("selectLyrics", {song: s.id, id});
+  if (lyrics.pending === s) { if (pasted) reportImport(pasted.request, false); return; }
   lyrics.pending = s;
+  if (lyrics.finder) {
+    lyrics.finder.selecting = true;
+    showFinder(true); pushStateSoon();
+  }
   lyrics.loadedFor = s.id;
   try {
-    const url = `/api/songs/${s.id}/lyrics` + (id != null ? `?id=${id}` : q ? `?q=${encodeURIComponent(q)}` : "");
-    const r = await api(url);
+    const url = `/api/songs/${s.id}/lyrics` + (id != null ? `?id=${encodeURIComponent(id)}` : q ? `?q=${encodeURIComponent(q)}` : "");
+    const r = pasted ? await api(`/api/songs/${s.id}/lyrics/import`, {
+      method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: pasted.text})
+    }) : await api(url);
     if (player.song !== s) return;
-    lyrics.offset = r.offset || 0; lyrics.shift = r.shift ?? 0; lyrics.base = null; lyrics.conf = null;
-    clearTimeout(nudgeOffset.t); nudgeOffset.t = null; clearTimeout(lyrics.syncTimer); clearTimeout(findTimer); lyrFindCtl?.abort();
-    setLrc(r.found ? r.lrc : "");
-    lyrics.finder = null; lyrics.sync = null; lyrics.syncState = null;
-    renderLyrics(r);
-    pushStateSoon();
-    if (lyrics.lines.length) loadSync(s.id);
-    if (lyrics.lines.length && lyrics.actFor !== s.id) loadActivity(s.id);
-    else if (lyrics.actComplete) alignLyrics();
+    if (id != null && !r.lrc && !r.plain) throw new Error("Empty lyric selection");
+    if (pasted) reportImport(pasted.request, true);
+    lyrics.finder = null;
+    showFinder(false);
+    displayLyrics(s, r);
   } catch {
     if (player.song !== s) return;
+    if (pasted) {
+      if (lyrics.finder) { lyrics.finder.selecting = false; showFinder(true); }
+      reportImport(pasted.request, false); return;
+    }
     if (lyrics.finder) {
+      lyrics.finder.selecting = false; showFinder(true);
       lyrics.finder.error = "ยังโหลดเนื้อเพลงไม่ได้ จะลองใหม่อีกครั้ง";
       renderCandidates(lyrics.finder); pushStateSoon(); return;
     }
     lyrics.pending = null;
+    displayLyrics(s, {});
     openFinder();
   } finally { if (lyrics.pending === s) lyrics.pending = null; }
 }
-// รายการเนื้อเพลงที่น่าจะใช่ (LRCLIB) เรียงตามความยาวที่ใกล้กับเพลงนี้ คลิกเพื่อใช้
+// LRCLIB และ Siamzone จัดอันดับตามชื่อเพลง ศิลปิน ความยาว และเสียงร้องที่ถอดไว้
 let lyrFindCtl = null, findTimer;
+// Search is a separate view. Keep the current lyrics, alignment and draft polling alive.
+function showFinder(open){
+  $("lyricsSearch").hidden = !open;
+  $("lyricsBody").hidden = open;
+  $("lyricsFind").hidden = open;
+  $("lyricsBack").hidden = !open;
+  $("lyricsBack").disabled = !!lyrics.finder?.selecting;
+  if (!open) {
+    clearTimeout(findTimer); lyrFindCtl?.abort();
+    $("lyrCands").replaceChildren();
+    $("lyrQ").value = "";
+    lyrics.idx = -2;
+  }
+}
 function openFinder(){
-  if (!player.song || lyrics.pending === player.song) return;
+  if (!player.song || lyrics.pending === player.song || lyrics.finder) return;
   if (REMOTE) return remoteCmd("openFinder", {song: player.song.id});
   if (nudgeOffset.t) saveOffset();
-  clearTimeout(lyrics.syncTimer); clearTimeout(findTimer);
-  lyrics.loadedFor = player.song.id;
-  lyrics.lines = []; lyrics.lrc = ""; lyrics.sync = lyrics.base = lyrics.syncState = null;
-  renderLyrics({});
+  $("lyrQ").value = "";
+  $("lyricsSearch").scrollTop = 0;
+  showFinder(true);
+  findLyrics("", true);
 }
+function closeFinder(){
+  if (!player.song || !lyrics.finder || lyrics.finder.selecting) return;
+  if (REMOTE) return remoteCmd("closeFinder", {song: player.song.id});
+  lyrics.finder = null;
+  showFinder(false);
+  lyricsTick(); pushStateSoon();
+}
+$("lyricsBack").onclick = closeFinder;
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !lyrics.finder || document.body.classList.contains("big") || document.querySelector("dialog[open]")) return;
+  if (typing(e.target) && e.target !== $("lyrQ")) return;
+  e.preventDefault(); closeFinder();
+});
+$("lyrQ").oninput = e => {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(() => findLyrics(e.target.value.trim()), 500);
+};
+$("lyrForm").onsubmit = e => { e.preventDefault(); clearTimeout(findTimer); findLyrics($("lyrQ").value.trim()); };
 async function findLyrics(q, first = false){
   const s = player.song;
-  if (!s || !$("lyrCands")) return;
+  if (!s || $("lyricsSearch").hidden || lyrics.finder?.selecting) return;
   if (REMOTE) return remoteCmd("findLyrics", {song: s.id, q});
   lyrFindCtl?.abort();
   const ctl = lyrFindCtl = new AbortController();
-  const finder = lyrics.finder = {q, missing: first && lyrics.finder?.missing};
+  const finder = lyrics.finder = {q};
   renderCandidates(finder); pushStateSoon();
   try {
     const r = await api(`/api/songs/${s.id}/lyrics/candidates` + (q ? `?q=${encodeURIComponent(q)}` : ""), {signal: ctl.signal});
@@ -1843,32 +2112,34 @@ async function findLyrics(q, first = false){
 function renderCandidates({result: r, error}){
   const box = $("lyrCands");
   if (!r) { box.innerHTML = `<div class="lyr-note">${esc(error || "กำลังค้นหา…")}</div>`; return; }
-  if (!r.items.length) { box.innerHTML = '<div class="lyr-note">ไม่เจอเนื้อเพลงที่มีเวลากำกับ ลองพิมพ์ชื่อเพลงอย่างเดียว หรือสะกดแบบอื่น</div>'; return; }
+  const warning = r.errors?.length ? `<div class="lyr-note">⚠ ${esc(r.errors.join(", "))} · <span>เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง</span></div>` : "";
+  if (!r.items.length) { box.innerHTML = warning || '<div class="lyr-note">ไม่พบเนื้อเพลง ลองค้นหาด้วยชื่อเพลงหรือศิลปิน</div>'; return; }
   const diff = (d) => { if (!r.duration || !d) return ""; const x = Math.round(d - r.duration);
     return Math.abs(x) <= 3 ? '<span class="ok">ยาวเท่าเพลงนี้</span>' : `<span>${x > 0 ? "ยาวกว่า" : "สั้นกว่า"} ${fmt(Math.abs(x))}</span>`; };
-  box.innerHTML = r.items.map(it => `<button class="lyr-cand" role="listitem" data-id="${esc(it.id)}">
-      <b>${esc(it.track)}</b><span class="d">${fmt(it.duration)}</span>
+  box.innerHTML = warning + r.items.map(it => `<button class="lyr-cand" role="listitem" data-id="${esc(it.id)}">
+      <b>${esc(it.track)}</b><span class="d">${esc(it.source || "LRCLIB")} · ${it.timed ? "LRC" : "TXT"} ${it.duration ? fmt(it.duration) : ""}</span>
       <span class="a">${esc(it.artist)}${it.first ? ` · “${esc(it.first)}”` : ""}</span>${diff(it.duration)}</button>`).join("");
-  box.querySelectorAll(".lyr-cand").forEach(b => b.onclick = () => loadLyrics(null, +b.dataset.id));
+  box.querySelectorAll(".lyr-cand").forEach(b => b.onclick = () => loadLyrics(null, b.dataset.id));
   if (error) box.prepend(document.createTextNode(error));
 }
-function renderLyrics(r){
+function renderLyrics(){
   const body = $("lyricsBody");
   lyrics.idx = -1; lyrics.cd = "";
+  $("lyricSource").textContent = lyrics.source || "";
   body.classList.toggle("finding", !lyrics.lines.length);
-  if (!lyrics.lines.length) {
-    body.innerHTML = `<div class="lyr-find">
-      <p>${r?.found === false ? "หาเนื้อเพลงที่ตรงกับเพลงนี้เองไม่เจอ" : "เปลี่ยนเนื้อเพลง"} · เลือกจากรายการ หรือพิมพ์ "ศิลปิน ชื่อเพลง"</p>
-      <form id="lyrForm"><input id="lyrQ" type="search" autocomplete="off" placeholder="เช่น Bodyslam ความเชื่อ" aria-label="ค้นหาเนื้อเพลง"><button class="btn">ค้นหา</button></form>
-      <div class="lyr-cands" id="lyrCands" role="list"><div class="lyr-note">กำลังหาเนื้อเพลงที่น่าจะใช่…</div></div></div>`;
-    const input = $("lyrQ");
-    input.oninput = () => { clearTimeout(findTimer); findTimer = setTimeout(() => findLyrics(input.value.trim()), 500); };
-    $("lyrForm").onsubmit = (e) => { e.preventDefault(); clearTimeout(findTimer); findLyrics(input.value.trim()); };
+  if (lyrics.draft && !lyrics.lines.length) {
     $("offsetLabel").textContent = "";
-    if (!REMOTE) { lyrics.finder = {missing: r?.found === false}; findLyrics("", true); }
+    body.innerHTML = '<div class="lyr-note" id="draftErrors"></div><div class="lyr-note" id="draftStatus"></div><p translate="no" style="white-space:pre-line"></p>';
+    body.querySelector("p").textContent = lyrics.draft.text;
+    renderDraftStatus();
     return;
   }
   body.innerHTML = `<div class="lyrics-track" id="lyrTrack">${lyrics.lines.map((l, i) => `<div class="lyric" data-i="${i}">${esc(l.text)}</div>`).join("")}</div>`;
+  for (const text of lyrics.draft?.tail || []) {
+    const row = document.createElement("div");
+    row.className = "lyric"; row.textContent = text;
+    $("lyrTrack").append(row);
+  }
   updateOffsetLabel();
 }
 function updateOffsetLabel(){
@@ -1877,8 +2148,18 @@ function updateOffsetLabel(){
   if (!lyrics.lines.length) { el.textContent = ""; el.title = ""; return; }
   const adj = lyrics.offset ? ` ${lyrics.offset > 0 ? "+" : ""}${lyrics.offset.toFixed(1)}s` : "";
   const ss = lyrics.syncState;
-  if (lyrics.sync) { el.textContent = `จับจังหวะด้วย AI แล้ว${adj}`; el.title = "AI ฟังเสียงร้องแล้วจับเวลาทีละบรรทัด ยังไม่ตรงคลิกบรรทัดที่กำลังร้องอยู่"; }
-  else if (ss?.state === "running" || ss?.state === "queued") { el.textContent = `${ss.progress > 0 ? `AI กำลังฟังเนื้อเพลง ${Math.round(ss.progress * 100)}%` : "AI รอคิวฟังเนื้อเพลง"}${adj}`; el.title = "ฟังเสียงร้องที่แยกแล้วเพื่อจับเวลาเนื้อเพลงทีละบรรทัด ทำตอนว่างจากการแยกเสียง"; }
+  if (lyrics.sync && ss?.state === "running") {
+    el.textContent = `Whisper · ${Math.round(ss.progress * 100)}%${adj}`;
+    el.title = "ใช้เวลาจากเสียงร้องในคำที่จับคู่ได้";
+  }
+  else if (lyrics.source === "Whisper") { el.textContent = "≈" + adj; el.title = "AI ถอดจากเสียงร้อง อาจมีคำผิด"; }
+  else if (lyrics.sync?.wordTiming?.some(row => row.length)) {
+    el.textContent = `Whisper · จับจังหวะรายคำ${adj}`;
+    el.title = "ใช้เวลาจากเสียงร้องในคำที่จับคู่ได้";
+  }
+  else if (lyrics.sync) { el.textContent = `จับจังหวะด้วย AI แล้ว${adj}`; el.title = "AI ฟังเสียงร้องแล้วจับเวลาทีละบรรทัด ยังไม่ตรงคลิกบรรทัดที่กำลังร้องอยู่"; }
+  else if (ss?.state === "running" || ss?.state === "queued") { el.textContent = `${ss.progress > 0 ? `AI กำลังฟังเนื้อเพลง ${Math.round(ss.progress * 100)}%` : "AI รอคิวฟังเนื้อเพลง"}${adj}`; el.title = "ฟังเสียงร้องทีละช่วงเพื่อจับเวลาเนื้อเพลง"; }
+  else if (ss?.state === "waiting") { el.textContent = "Whisper · รอแยกเสียง" + adj; el.title = ""; }
   else if (lyrics.base) { el.textContent = `จับจังหวะแล้ว${adj}`; el.title = "จับเวลาเนื้อเพลงกับเสียงร้องจริงทีละบรรทัด ยังไม่ตรงคลิกบรรทัดที่กำลังร้องอยู่"; }
   else if (lyrics.conf != null) { el.textContent = `จับจังหวะเองไม่ได้${adj}`; el.title = "เนื้อเพลงอาจเป็นคนละเวอร์ชันกับวิดีโอ คลิกบรรทัดที่กำลังร้องอยู่เพื่อตั้งจังหวะ"; }
   else { el.textContent = adj ? `เลื่อน${adj}` : ""; el.title = ""; }
@@ -1886,7 +2167,7 @@ function updateOffsetLabel(){
 // กล่องเนื้อเพลงเปลี่ยนขนาด (ย่อหน้าต่าง/หมุนจอ) → จัดบรรทัดที่กำลังร้องให้อยู่กลางใหม่
 new ResizeObserver(() => { lyrics.idx = -99; }).observe($("lyricsBody"));
 function lyricsTick(){
-  if (!lyrics.lines.length || !player.song) return;
+  if (lyrics.finder || !lyrics.lines.length || !player.song) return;
   const p = player.heard();
   let i = -1;
   for (let k = 0; k < lyrics.lines.length; k++) { if (lineTime(k) <= p + 0.05) i = k; else break; }
@@ -1922,10 +2203,12 @@ function lyricsTick(){
   // ย้อมสีทีละคำตามความคืบหน้า คำที่กำลังร้องย้อมบางส่วน
   const words = lyrics.lines[i].words, spans = track.children[i]?.children;
   if (!spans || spans.length !== words.length) return;
-  const totalW = words.reduce((a, w) => a + w.w, 0) || 1;
-  let done = lineProgress(i, p) * totalW;
+  const segments = lyrics.sync?.wordTiming?.[i];
+  const weight = segments?.length ? "chars" : "w";
+  const totalW = words.reduce((a, w) => a + w[weight], 0) || 1;
+  let done = segments?.length ? whisperPosition(segments, p - lyrics.offset, totalW) : lineProgress(i, p) * totalW;
   for (let k = 0; k < words.length; k++) {
-    const w = words[k].w, sp = spans[k];
+    const w = words[k][weight], sp = spans[k];
     const frac = w ? Math.max(0, Math.min(1, done / w)) : (done > 0 ? 1 : 0);
     done -= w;
     sp.classList.toggle("done", frac >= 1);
@@ -1945,7 +2228,7 @@ function nudgeOffset(d){
 }
 // คลิกบรรทัดที่กำลังได้ยินอยู่ = ให้บรรทัดนั้นเริ่มตอนนี้ (เลื่อนทั้งเพลงตาม)
 $("lyricsBody").addEventListener("click", (e) => {
-  const el = e.target.closest(".lyric"); if (!el || !player.song) return;
+  const el = e.target.closest(".lyric[data-i]"); if (!el || !player.song) return;
   const i = +el.dataset.i, p = player.heard();
   if (!(p > 0)) return;
   nudgeOffset(p - 0.15 - lineTime(i));  // ช้ากว่าที่ได้ยินนิดหน่อยตามเวลาที่ใช้กดเมาส์
@@ -1972,7 +2255,7 @@ function itemHTML(it, lib){
     <div><div class="t">${esc(it.title)}</div>
       <div class="s"><span>${esc(it.channel || "")}</span>${it.duration ? `<span>${fmt(it.duration)}</span>` : ""}${status}${lib && libView === "top" && it.plays ? `<span>ร้อง ${it.plays} ครั้ง</span>` : ""}${lib && libView === "recent" && it.sung_at ? `<span>${ago(it.sung_at)}</span>` : ""}${lib ? `<span>${it.size_mb} MB</span>` : ""}</div></div>
     <div class="acts"><button class="qadd"></button>
-    ${lib ? '<button class="del" title="ลบออกจากคลัง">ลบ</button>' : ""}</div>
+    ${lib && !it.fav ? '<button class="del" title="ลบออกจากคลัง">ลบ</button>' : ""}</div>
   </div>`;
 }
 function bindItems(root, items){
@@ -2056,12 +2339,12 @@ async function setFav(id, on){
   catch (e) { toast(e.message); return; }
   if (on) favs.add(id); else favs.delete(id);
   renderFavBtn(); libraryChanged();
-  toast(on ? "เพิ่มในเพลงโปรดแล้ว (เพลงโปรดจะไม่ถูกลบออกจากคลังอัตโนมัติ)" : "เอาออกจากเพลงโปรดแล้ว");
+  toast(on ? "เพลงโปรดได้รับการป้องกันและไม่นับรวมในเพดาน" : "เอาออกจากเพลงโปรดแล้ว");
 }
 $("favBtn").onclick = () => { const cur = nowPlaying(); if (cur) setFav(cur.id, !favs.has(cur.id)); };
 async function refreshLibrary(){
   try {
-    const {songs, total_mb, max_gb, model: mi} = await api("/api/library");
+    const {songs, total_mb, cache_mb, favorite_mb, max_gb, model: mi} = await api("/api/library");
     renderModel(mi);
     favs = new Set(songs.filter(s => s.fav).map(s => s.id)); renderFavBtn();
     const L = $("library"), shown = libFilter(songs);
@@ -2070,10 +2353,12 @@ async function refreshLibrary(){
     bindItems(L, shown); markQueued();
     const size = (mb) => mb >= 1000 ? (mb / 1000).toFixed(1) + " GB" : Math.round(mb) + " MB";
     $("libUsage").textContent = `${songs.length} เพลง · ${size(total_mb)}`;
+    $("cacheUsage").textContent = size(cache_mb ?? total_mb);
+    $("favUsage").textContent = size(favorite_mb ?? 0);
     const sel = $("libLimit");
     if (![...sel.options].some(o => +o.value === max_gb)) sel.add(new Option(`${max_gb} GB`, max_gb));
     sel.value = String(max_gb);
-    const pct = max_gb ? Math.min(100, total_mb / (max_gb * 1000) * 100) : 0;
+    const pct = max_gb ? Math.min(100, (cache_mb ?? total_mb) / (max_gb * 1000) * 100) : 0;
     $("libBar").style.width = pct + "%";
     $("libBar").classList.toggle("high", pct > 85);
     $("libBar").parentElement.hidden = !max_gb;
@@ -2086,8 +2371,8 @@ $("libLimit").onchange = async (e) => {
     const r = await api("/api/settings", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({max_gb})});
     libHintSticky = true; $("libHint").hidden = false;
     $("libHint").textContent = r.removed.length
-      ? `ลบเพลงที่ไม่ได้เปิดนานที่สุดออก ${r.removed.length} เพลง ให้อยู่ในเพดาน`
-      : (max_gb ? "เกินเพดานแล้วจะลบเพลงที่ไม่ได้เปิดนานที่สุดเอง เปิดใหม่ได้เสมอ (รอแยกเสียงใหม่ ~6 วิ)" : "ไม่จำกัดขนาด คลังจะโตขึ้นเรื่อย ๆ ลบเองได้ที่ปุ่ม \"ลบ\"");
+      ? `ล้างแคช ${r.removed.length} เพลงแล้ว ยังเก็บเนื้อเพลงและเวลาไว้`
+      : (max_gb ? "เมื่อแคชเต็ม จะลบเฉพาะเสียงและวิดีโอของเพลงทั่วไปที่ไม่ได้เปิดนานที่สุด เก็บเนื้อเพลงและเวลาไว้" : "ไม่จำกัดขนาด คลังจะโตขึ้นเรื่อย ๆ ลบเองได้ที่ปุ่ม \"ลบ\"");
   } catch (err) { $("libHint").textContent = err.message; }
   libraryChanged();
 };
@@ -2218,7 +2503,7 @@ function prefetchNext(){
   const next = queue.items[0] || queue.randomNext;
   if (REMOTE || !next || player.song?.stage !== "done" || queue.prepared === next.id || next.id === player.song?.id) return;
   queue.prepared = next.id;
-  fetch(`/api/songs/${next.id}/prepare`, {method: "POST"}).catch(() => { queue.prepared = null; });
+  fetch(`/api/songs/${next.id}/prepare?prefetch=true`, {method: "POST"}).catch(() => { queue.prepared = null; });
 }
 // เพลงที่จอหลักกำลังเล่น (รีโมตดูจากสถานะที่จอหลักส่งมา)
 function nowPlaying(){ return REMOTE ? hub.state?.song || null : player.song; }
@@ -2447,8 +2732,8 @@ function sendMix(){
 let lastView = "";
 function sharedView(){
   const view = {songId: player.song?.id, search, activeTab, libView, libraryVersion, wipePref,
-    lrc: lyrics.lrc, finder: lyrics.finder, shift: lyrics.shift, base: lyrics.base,
-    sync: lyrics.sync, syncState: lyrics.sync ? null : lyrics.syncState, conf: lyrics.conf};
+    importResult: lyrics.importResult, lrc: lyrics.lrc, draft: lyrics.draft, source: lyrics.source, finder: lyrics.finder, shift: lyrics.shift, base: lyrics.base,
+    sync: lyrics.sync, syncState: lyrics.syncState?.state === "done" ? null : lyrics.syncState, conf: lyrics.conf};
   if (!hub.presence?.remotes) return;
   const key = JSON.stringify(view);
   if (key === lastView) return;
@@ -2467,19 +2752,23 @@ function applyView(v){
   }
   if (libraryVersion !== v.libraryVersion) { libraryVersion = v.libraryVersion; refreshLibrary(); }
   wipePref = v.wipePref;
+  finishPaste(v.importResult);
   if (!player.song || v.lrc == null) return;
-  const changed = lyrics.lrc !== v.lrc || !!lyrics.finder !== !!v.finder;
+  const changed = lyrics.lrc !== v.lrc || lyrics.source !== v.source || lyrics.draft?.text !== v.draft?.text;
+  const finderChanged = !!lyrics.finder !== !!v.finder;
   const oldQuery = lyrics.finder?.q;
-  Object.assign(lyrics, {finder: v.finder, shift: v.shift, base: v.base, conf: v.conf,
+  Object.assign(lyrics, {draft: v.draft, source: v.source, finder: v.finder, shift: v.shift, base: v.base, conf: v.conf,
     sync: v.sync, syncState: v.syncState || v.sync, idx: -2});
   if (changed) {
     clearTimeout(findTimer); lastNudge = -Infinity;
     setLrc(v.lrc);
-    renderLyrics({found: !v.finder?.missing});
+    renderLyrics();
     if (lyrics.lines.length && lyrics.actFor !== player.song.id) loadActivity(player.song.id);
   }
+  if (finderChanged || v.finder) showFinder(!!v.finder);
+  if (v.draft) renderDraftStatus();
   if (v.finder) {
-    if (changed || (oldQuery !== v.finder.q && document.activeElement !== $("lyrQ"))) $("lyrQ").value = v.finder.q;
+    if (finderChanged || (oldQuery !== v.finder.q && document.activeElement !== $("lyrQ"))) $("lyrQ").value = v.finder.q;
     renderCandidates(v.finder);
   }
   updateOffsetLabel();
@@ -2489,7 +2778,7 @@ function playerState(){
   const status = lastStatus ? {...lastStatus} : null;
   if (status) delete status.meta;
   return {
-    song: s ? {id: s.id, title: m.title || "", channel: m.channel || "", duration: s.duration, singer: m.singer || "",
+    song: s ? {id: s.id, title: m.title || "", artist: m.artist, track: m.track, channel: m.channel || "", duration: s.duration, singer: m.singer || "",
                thumbnail: m.thumbnail || `https://i.ytimg.com/vi/${s.id}/mqdefault.jpg`} : null,
     playing: player.playing, waiting: player.waiting, autoplay, pos: s ? player.heard() : 0, view: sharedView(),
     n_chunks: s?.n_chunks || 0, ready: s ? [...s.ready] : [], stage: s?.stage || null,
@@ -2547,11 +2836,15 @@ function handleCmd(cmd, a){
     wipePref = a.mode; store.set("wipe", wipePref); lyrics.idx = -2; updateOffsetLabel();
   } else if (player.song && a.song === player.song.id) {
     if (cmd === "openFinder") openFinder();
-    if (cmd === "findLyrics" && typeof a.q === "string") {
-      clearTimeout(findTimer); if ($("lyrQ")) $("lyrQ").value = a.q.slice(0, 512);
+    if (cmd === "closeFinder") closeFinder();
+    if (cmd === "findLyrics" && lyrics.finder && typeof a.q === "string") {
+      clearTimeout(findTimer); $("lyrQ").value = a.q.slice(0, 512);
       findLyrics(a.q.slice(0, 512));
     }
-    if (cmd === "selectLyrics" && Number.isSafeInteger(a.id) && lyrics.finder?.result?.items.some(it => +it.id === a.id)) loadLyrics(null, a.id);
+    if (cmd === "importLyrics" && typeof a.request === "string" && a.request.length < 80 && typeof a.text === "string" && a.text.length <= 30000) {
+      loadLyrics(null, null, {text: a.text, request: a.request});
+    }
+    if (cmd === "selectLyrics" && lyrics.finder?.result?.items.some(it => String(it.id) === String(a.id))) loadLyrics(null, a.id);
     if (cmd !== "lyrics" || !lyrics.lines.length) return;
     clearTimeout(nudgeOffset.t); nudgeOffset.t = setTimeout(saveOffset, 500);
     lyrics.offset = num(a.offset, -60, 60, 0); updateOffsetLabel(); lyrics.idx = -2;
@@ -2576,6 +2869,8 @@ function applyRemoteState(st){
   if (!st || !st.song) {
     applyView(st?.view);
     player.song = null; player.playing = player.waiting = false; autoplay = false; lastStatus = null;
+    player.meta = null;
+    $("googleLyrics").hidden = true;
     $("nowTitle").textContent = ""; $("nowSub").textContent = "";
     $("cover").hidden = false;
     $("cover").innerHTML = `<span>${st ? "จอหลักยังไม่ได้เลือกเพลง เลือกเพลงจากรายการได้เลย" : "ไม่พบจอหลัก"}</span>`;
@@ -2586,13 +2881,14 @@ function applyRemoteState(st){
   }
   if (player.song?.id !== st.song.id) {
     player.song = {id: st.song.id, duration: st.song.duration, n_chunks: 0, chunk_sec: 10, ready: new Set(), stage: st.stage};
-    showMeta(st.song);
     $("cover").hidden = false;
     $("cover").innerHTML = `<img src="${esc(st.song.thumbnail)}" alt=""><span></span>`;
     setArt(st.song.thumbnail);
     document.querySelectorAll(".item").forEach(el => el.classList.toggle("current", el.dataset.id === st.song.id));
     lyrics.reset();
   }
+  if (player.meta?.id !== st.song.id ||
+      ["title", "artist", "track", "channel", "singer"].some(k => player.meta?.[k] !== st.song[k])) showMeta(st.song);
   Object.assign(player.song, {duration: st.song.duration || player.song.duration, n_chunks: st.n_chunks,
                               stage: st.stage, ready: new Set(st.ready)});
   player.playing = st.playing; player.waiting = st.waiting; autoplay = st.autoplay;

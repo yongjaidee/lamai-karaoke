@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -66,9 +67,9 @@ PROFILES = {
 }
 DEFAULT_PROFILE = os.environ.get("KARAOKE_PROFILE", "roformer_chorus")
 
-# ฟังเสียงร้องที่แยกแล้วด้วย Whisper เพื่อจับเวลาเนื้อเพลงทีละบรรทัด (ทำตอนว่างเท่านั้น ไม่แย่งเวลาแยกเสียง)
+# ฟังเสียงร้องที่แยกแล้วด้วย Whisper เพื่อจับเวลาเนื้อเพลงทีละบรรทัด เมื่อมีเสียงพร้อมเล่นล่วงหน้า
 WHISPER_MODEL = os.environ.get("KARAOKE_WHISPER", "mlx-community/whisper-large-v3-turbo")  # "" = ปิด
-TX_WIN, TX_HOP = 30.0, 27.0  # ฟังทีละ 30 วิ (เท่าหน้าต่างของ Whisper) ซ้อนกัน 3 วิ (แยกเสียงเพลงใหม่แทรกได้ระหว่างช่วง)
+TX_WIN, TX_HOP = 30.0, 27.0  # ฟังทีละ 30 วิ (เท่าหน้าต่างของ Whisper) ซ้อนกัน 3 วิ
 TX_SR = 16000
 IDLE_UNLOAD = float(os.environ.get("KARAOKE_IDLE_UNLOAD", "600"))  # ไม่มีงานนานเท่านี้ (วิ) ปลดโมเดลคืนหน่วยความจำ, 0 = ไม่ปลด
 
@@ -115,6 +116,8 @@ class Song:
     last_touch: float = field(default_factory=time.time)
     pipelines: set[str] = field(default_factory=set)  # วิธีที่ใช้แยกช่วงต่าง ๆ ของเพลงนี้ (เปลี่ยนโมเดลกลางเพลงได้)
 
+    download_attempt: int = 0
+
     def chunk_path(self, i: int, stem: str) -> Path:
         return self.dir / "chunks" / f"{i:03d}_{stem}.flac"
 
@@ -127,7 +130,6 @@ class Transcribe:
     n_chunks: int
     state: str = "queued"  # queued | running | done | error
     error: str = ""
-    audio: object = None   # numpy mono 16 kHz
     pos: float = 0.0       # ฟังถึงวินาทีที่เท่าไรแล้ว
     lang: str | None = None
     words: list = field(default_factory=list)
@@ -136,9 +138,7 @@ class Transcribe:
     def progress(self) -> float:
         if self.state == "done":
             return 1.0
-        if self.audio is None:
-            return 0.0
-        return min(1.0, self.pos / max(1.0, len(self.audio) / TX_SR))
+        return self.pos / max(1, self.n_chunks * CHUNK_SEC)
 
 
 class Engine:
@@ -159,6 +159,7 @@ class Engine:
         self.sleeping = False   # ปลดโมเดลแยกเสียงออกแล้วเพราะว่างนาน (โหลดกลับเองเมื่อมีงาน)
         self.last_work = time.time()
         threading.Thread(target=self._worker, daemon=True, name="separator").start()
+        threading.Thread(target=self._tx_worker, daemon=True, name="whisper").start()
 
     # ------------------------------------------------------------ model
 
@@ -289,10 +290,11 @@ class Engine:
         with self.cv:
             return sorted(song.done)
 
-    def register(self, song: Song) -> None:
+    def register(self, song: Song, *, activate=True) -> None:
         with self.cv:
             self.songs[song.vid] = song
-            self.active = song.vid
+            if activate:
+                self.active = song.vid
             self.cv.notify_all()
 
     def touch(self, vid: str, want_chunk: int | None = None) -> None:
@@ -340,6 +342,8 @@ class Engine:
             song.stage = "separating" if len(done) < song.n_chunks else "done"
             if song.stage == "done":
                 self._finish(song)
+            else:
+                self.want_transcript(song.vid, song.dir, song.n_chunks)
             self.cv.notify_all()
 
     # ------------------------------------------------------------ worker
@@ -366,7 +370,6 @@ class Engine:
             self.model_error = f"โหลดโมเดลไม่สำเร็จ: {e}"
             return
         while True:
-            job = None
             with self.cv:
                 task = None
                 while task is None:
@@ -374,9 +377,6 @@ class Engine:
                         break
                     task = self._pick() if self.profile else None
                     if task is None:
-                        job = self._pick_tx()
-                        if job:
-                            break
                         if IDLE_UNLOAD and not self.sleeping and self.loaded and time.time() - self.last_work > IDLE_UNLOAD:
                             self._sleep()
                         self.cv.wait(timeout=5)
@@ -388,9 +388,6 @@ class Engine:
                     traceback.print_exc()
                     self.model_error = f"โหลดโมเดลไม่สำเร็จ: {e}"
                     continue
-            if task is None and not self.loading and job:  # ว่าง: ฟังเสียงร้องต่ออีกหนึ่งช่วง
-                self._tx_step(job)
-                continue
             if task is None:  # ผู้ใช้เลือกโมเดลใหม่: โหลดก่อนแยกช่วงถัดไป
                 key = self.target
                 try:
@@ -412,6 +409,10 @@ class Engine:
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()
                 with self.cv:
+                    job = self.tx.get(song.vid)
+                    if job and job.state in ("running", "queued"):
+                        job.state, job.error = "error", "แยกเสียงไม่สำเร็จ"
+                    self.cv.notify_all()
                     song.stage, song.error = "error", f"แยกเสียงช่วงที่ {i + 1} ไม่สำเร็จ: {e}"
                 continue
             with self.cv:
@@ -516,17 +517,17 @@ class Engine:
     # ------------------------------------------------------------ transcribe (Whisper)
 
     def want_transcript(self, vid: str, d: Path, n_chunks: int) -> Transcribe | None:
-        """ขอให้ฟังเสียงร้องของเพลงที่แยกครบแล้ว (ถ้ายังไม่เคยฟัง)"""
+        """เริ่มคิวฟังเสียงร้องเมื่อมีช่วงที่แยกเสร็จพร้อมใช้"""
         if not WHISPER_MODEL or not n_chunks:
             return None
         with self.cv:
             job = self.tx.get(vid)
-            if job and job.state != "error":
+            if job and job.state != "error" and (job.state != "done" or (d / "transcript.json").exists()):
                 return job
             if (d / "transcript.json").exists():
                 job = Transcribe(vid, d, n_chunks, state="done")
             else:
-                job = Transcribe(vid, d, n_chunks, lang=self._guess_lang(d))
+                job = Transcribe(vid, d, n_chunks)
             self.tx[vid] = job
             self.cv.notify_all()
             return job
@@ -538,7 +539,8 @@ class Engine:
         text = ""
         for name, key in (("lyrics.json", "lrc"), ("meta.json", "title")):
             try:
-                text = json.loads((d / name).read_text("utf-8")).get(key) or ""
+                data = json.loads((d / name).read_text("utf-8"))
+                text = data.get(key) or data.get("plain") or ""
             except Exception:  # noqa: BLE001
                 continue
             if text:
@@ -557,23 +559,50 @@ class Engine:
         en = sum(w in _EN_WORDS for w in words)
         return "de" if de > en else "en"
 
+    def _tx_worker(self) -> None:
+        # Keep a single owner for MLX. The separator never waits for a model
+        # download or an unusually slow transcription window.
+        while True:
+            with self.cv:
+                while not (job := self._pick_tx()):
+                    self.cv.wait()
+            self._tx_step(job)
+
     def _pick_tx(self) -> Transcribe | None:
-        jobs = [j for j in self.tx.values() if j.state in ("queued", "running")]
-        if not jobs:
-            return None
-        # เพลงที่กำลังเปิดอยู่ก่อน แล้วค่อยเพลงที่เพิ่งเปิด
-        order = {self.active: 2}
-        return max(jobs, key=lambda j: (order.get(j.vid, 0),
-                                        self.songs[j.vid].last_touch if j.vid in self.songs else 0))
+        active = self.songs.get(self.active)
+        if active and active.stage == "separating":
+            # Require the playing chunk and the next one before starting a window.
+            if any(i not in active.done for i in range(active.want, min(active.want + 2, active.n_chunks))):
+                return None
+        ready = []
+        for job in self.tx.values():
+            if job.state not in ("queued", "running"):
+                continue
+            song = self.songs.get(job.vid)
+            if song and song.stage != "done":
+                if song.stage != "separating" or job.vid != self.active:
+                    continue
+                # Seeking can leave gaps. Only read atomically completed stems.
+                if any(i not in song.done for i in self._tx_chunks(job)):
+                    continue
+            ready.append(job)
+        return max(ready, default=None, key=lambda j: (j.vid == self.active,
+                   self.songs[j.vid].last_touch if j.vid in self.songs else 0))
+
+    @staticmethod
+    def _tx_chunks(job: Transcribe) -> range:
+        return range(int(job.pos // CHUNK_SEC), min(job.n_chunks, math.ceil((job.pos + TX_WIN) / CHUNK_SEC)))
 
     def _tx_step(self, job: Transcribe) -> None:
         try:
-            if job.audio is None:
-                job.audio = self._tx_audio(job)
-                job.state = "running"
-            a, n = job.pos, len(job.audio) / TX_SR
-            b = min(n, a + TX_WIN)
-            x = job.audio[int(a * TX_SR): int(b * TX_SR)]
+            if not job.pos and not job.lang:
+                job.lang = self._guess_lang(job.dir)
+            job.state = "running"
+            a = job.pos
+            x = self._tx_audio(job)
+            b = a + len(x) / TX_SR
+            final = b >= job.n_chunks * CHUNK_SEC or len(x) < TX_WIN * TX_SR
+            new_words = []
             # ช่วงที่ไม่มีเสียงร้องข้ามไปเลย (เร็วขึ้น และ Whisper ไม่มโนคำขึ้นมาเอง)
             if len(x) and float(np.sqrt(np.mean(x ** 2))) > 0.004:
                 import mlx_whisper
@@ -585,24 +614,30 @@ class Engine:
 
                 mx.clear_cache()  # MLX เก็บแคชไว้ ~1 GB ต่อช่วง
                 lo = a + (1.5 if a > 0 else 0)          # ครึ่งหนึ่งของช่วงที่ซ้อนกัน เป็นของช่วงก่อนหน้า
-                hi = b - (1.5 if b < n else -1)
+                hi = b + 1 if final else b - 1.5
                 for seg in r.get("segments", []):
                     for w in seg.get("words", []):
                         st = a + w["start"]
                         if lo <= st < hi and w["word"].strip():
-                            job.words.append({"w": w["word"].strip(), "s": round(st, 2), "e": round(a + w["end"], 2)})
-            job.pos = b if b >= n else a + TX_HOP
-            if b >= n:
+                            new_words.append({"w": w["word"].strip(), "s": round(st, 2), "e": round(a + w["end"], 2)})
+            with self.cv:
+                if job.state == "error":
+                    return
+                job.words.extend(new_words)
+                job.pos = b if final else a + TX_HOP
+            if final:
                 out = {"model": WHISPER_MODEL, "lang": job.lang, "words": job.words}
                 tmp = job.dir / "transcript.tmp.json"
                 tmp.write_text(json.dumps(out, ensure_ascii=False), "utf-8")
                 tmp.replace(job.dir / "transcript.json")
-                job.state, job.audio = "done", None
+                job.state = "done"
             self.last_work = time.time()
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
-            job.state, job.error, job.audio = "error", str(e)[-300:], None
-        if job.state in ("done", "error") and not any(j.state in ("queued", "running") for j in self.tx.values()):
+            job.state, job.error = "error", str(e)[-300:]
+        with self.cv:
+            idle = not any(j.state in ("queued", "running") for j in self.tx.values())
+        if idle:
             self._unload_whisper()
 
     @staticmethod
@@ -624,11 +659,12 @@ class Engine:
 
     @staticmethod
     def _tx_audio(job: Transcribe) -> np.ndarray:
-        """เสียงร้องทั้งเพลง (นักร้องหลัก + คอรัส) โมโน 16 kHz จากช่วงที่แยกไว้"""
+        """Mix just the current window, with exact boundaries for overlapping chunks."""
         from scipy.signal import resample_poly
 
         parts = []
-        for i in range(job.n_chunks):
+        chunks = Engine._tx_chunks(job)
+        for i in chunks:
             x = 0
             for st in ("vocals", "chorus"):
                 f = job.dir / "chunks" / f"{i:03d}_{st}.flac"
@@ -636,7 +672,8 @@ class Engine:
                     x = x + sf.read(str(f), dtype="float32", always_2d=True)[0].mean(axis=1)
             parts.append(np.asarray(x, dtype=np.float32))
         y = np.concatenate(parts) if parts else np.zeros(0, np.float32)
-        return resample_poly(y, 160, 441).astype(np.float32)
+        start = int((job.pos - chunks.start * CHUNK_SEC) * SR)
+        return resample_poly(y[start:start + int(TX_WIN * SR)], 160, 441).astype(np.float32)
 
     # ------------------------------------------------------------ info
 

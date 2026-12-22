@@ -6,7 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
-    "yt-dlp>=2026.8.19",
+    "yt-dlp[default]>=2026.8.19",
     "demucs==4.0.1",
     # เราใช้ demucs แค่ get_model/apply_model และเขียนไฟล์เองด้วย soundfile จึงใช้ torch ใหม่ได้
     # (audio-separator สำหรับโมเดล RoFormer ต้องการ torch 2.13+)

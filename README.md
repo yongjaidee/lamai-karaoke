@@ -10,7 +10,7 @@ sing karaoke, keep a guide vocal, or practice an instrument. Lyrics are synced a
 
 - Mac with **Apple Silicon (M1 or newer)** running **macOS 14 Sonoma or newer**
 - At least **10 GB free disk space** and an internet connection
-- Everything else (Homebrew, uv, ffmpeg, Python, AI models) is installed automatically by the installer below
+- Everything else (Homebrew, uv, ffmpeg, a JavaScript runtime, Python, AI models) is installed automatically by the installer below
 
 ## Hardware limitations / ข้อจำกัดด้านอุปกรณ์
 
@@ -21,7 +21,7 @@ Stem separation runs AI models locally on the Mac's GPU, so it is heavy.
 | Chip | **Apple Silicon (M1 or newer)** | Uses the GPU via PyTorch MPS. **Intel Macs are not supported** (current PyTorch has no Intel Mac builds). |
 | macOS | **14 Sonoma or newer** | Required by PyTorch. |
 | Memory | **16 GB RAM recommended** | Separation uses ~4 GB GPU memory plus ~1.6 GB for Whisper. 8 GB Macs are untested and will likely swap or be slow. |
-| Disk | **~10 GB total** | Python packages ~1.5 GB + separation models ~2.6 GB + Whisper ~1.6 GB (`~/.cache/huggingface`). Each 5-min song ≈ 110 MB; library is capped at 5 GB by default (`KARAOKE_MAX_GB`). |
+| Disk | **~10 GB total** | Python packages ~1.5 GB + separation models ~2.6 GB + Whisper ~1.6 GB (`~/.cache/huggingface`). Each 5-min song ≈ 110 MB; regular media cache defaults to 5 GB plus space for favorites and song records (`KARAOKE_MAX_GB`). |
 | Speed | Tested on Apple M5 / 16 GB only | Default model separates ~1.5× faster than real time; playback starts after ~6 s. Older chips will be slower — if separation can't keep up, pick the faster "RoFormer" model in the Library tab. |
 
 - แอปนี้ประมวลผล AI บนเครื่องทั้งหมด ต้องใช้ **Mac ชิป Apple Silicon (M1 ขึ้นไป)** และแนะนำ **RAM 16 GB**
@@ -53,7 +53,7 @@ zsh -c "$(curl -fsSL https://raw.githubusercontent.com/Nattawut-dev/lamai-karaok
 The installer ([install.sh](install.sh)):
 
 1. Checks your Mac (Apple Silicon, macOS 14+, RAM, disk space)
-2. Installs Xcode Command Line Tools, Homebrew, uv and ffmpeg — only if missing (Homebrew asks for your Mac password)
+2. Installs Xcode Command Line Tools, Homebrew, uv, ffmpeg and Deno (unless Node.js 22+ is available) — only if missing (Homebrew asks for your Mac password)
 3. Downloads the project to `~/lamai-karaoke` and installs Python packages (~1.5 GB)
 4. Builds **Lamai Karaoke.app** into Applications
 
@@ -80,7 +80,7 @@ cd ~/lamai-karaoke && ./start.sh      # opens http://localhost:8765
 ### Manual install (developers)
 
 ```bash
-brew install uv ffmpeg
+brew install uv ffmpeg deno
 git clone https://github.com/Nattawut-dev/lamai-karaoke.git && cd lamai-karaoke
 ./start.sh              # or ./mac/build.sh to build the app
 ```
@@ -109,19 +109,34 @@ Home Wi‑Fi access is opt‑in (`KARAOKE_ALLOW_LAN=1`). Do not expose it to the
 2. **Play** — click a result. Playback starts after a few seconds while the rest of the song is separated in the background. Songs are saved in the library, so next time they play instantly. / กดเลือกเพลง รอไม่กี่วินาทีก็เริ่มเล่น ส่วนที่เหลือแยกเสียงไปพร้อมกัน เพลงที่เคยเปิดจะเก็บในคลัง เปิดครั้งหน้าเล่นได้ทันที
 3. **Mix** — adjust each stem (lead vocals, backing vocals, drums, bass, guitar, piano, other) with its slider, Mute/Solo, or pick a preset: *Karaoke* (removes lead vocals, keeps backing vocals), *No vocals*, *Guide vocal*, *Drum / Guitar / Bass practice*, *Original*. / ปรับเสียงแต่ละช่องด้วยแถบเลื่อน ปุ่ม Mute/Solo หรือเลือกพรีเซ็ต เช่น คาราโอเกะ (ตัดนักร้องหลัก เก็บคอรัส) ไกด์ร้อง ซ้อมกลอง/กีตาร์/เบส
 4. **Key & speed** — change key ±6 semitones or speed 0.80–1.20× without restarting the song. / ปรับคีย์ ±6 ครึ่งเสียง และความเร็ว 0.80–1.20× ได้ระหว่างเล่น
-5. **Lyrics** — synced lyrics appear automatically (from LRCLIB, timed by AI). If timing is off, click the line currently being sung to re-sync. If no lyrics are found, search for them manually. / เนื้อเพลงขึ้นเองและวิ่งตามจังหวะ ถ้าไม่ตรงให้คลิกบรรทัดที่กำลังร้องเพื่อตั้งจังหวะใหม่ ถ้าไม่เจอเนื้อให้พิมพ์ค้นหาเอง
+5. **Lyrics** — the player searches LRCLIB and Thai artist pages on [Siamzone](https://www.siamzone.com/music/thailyric/). If timing is off, click the line currently being sung to re-sync. If no lyrics are found, search for them manually. / เนื้อเพลงขึ้นเองและวิ่งตามจังหวะ ถ้าไม่ตรงให้คลิกบรรทัดที่กำลังร้องเพื่อตั้งจังหวะใหม่ ถ้าไม่เจอเนื้อให้พิมพ์ค้นหาเอง
 6. **Queue** — press **+ คิว** on any song to queue it; songs play one after another and the next one is prepared in advance. Enter a singer name to show whose turn is next. / กด **+ คิว** เพื่อต่อคิว เพลงจะเล่นต่อกันเอง ใส่ชื่อผู้ร้องได้ จะขึ้นบนจอว่าถึงคิวใคร
 7. **Phone remote** — click the QR button and scan it with your phone to search, queue, and control the mixer from your phone. Works via Tailscale (default) or home Wi‑Fi. / กดปุ่ม QR แล้วสแกนด้วยมือถือ ใช้มือถือเป็นรีโมตค้นเพลง ต่อคิว และปรับเสียงได้ (ผ่าน Tailscale หรือ Wi‑Fi บ้าน)
 
 Other features: auto guide (uses the mic to bring back the original vocal when you stop singing), favorites, dark/light theme, Thai/German UI, and model selection at the bottom of the Library tab.
 ฟีเจอร์อื่น: ไกด์อัตโนมัติ (ใช้ไมค์ฟัง ถ้าเงียบจะเปิดเสียงร้องต้นฉบับช่วย) · เพลงโปรด · ธีมมืด/สว่าง · ภาษาไทย/เยอรมัน · เลือกโมเดลแยกเสียงได้ท้ายแท็บคลังเพลง
 
+### Library storage / พื้นที่จัดเก็บ
+
+The limit applies to audio and video for songs without a heart. Favorites use additional disk space. Remove the heart before deleting a favorite. Removing a heart makes the song eligible for cleanup immediately if the cache is over its limit.
+
+Automatic cleanup removes the least recently played media first. Lyrics, timing corrections, transcripts and song metadata stay in the song folder. Reopening the same YouTube video downloads and separates its audio again. Manual deletion removes the whole song folder. Favorite status is stored in both `library/user.json` and a `.favorite` marker in the song folder.
+
+เพดานจำกัดเฉพาะแคชเสียงและวิดีโอของเพลงทั่วไป เพลงโปรดใช้พื้นที่เพิ่มต่างหาก ต้องเอาหัวใจออกก่อนจึงจะลบได้ เมื่อล้างแคชอัตโนมัติ ระบบยังเก็บเนื้อเพลงและเวลาที่ปรับไว้สำหรับวิดีโอเดิม การลบด้วยตนเองจะลบทั้งโฟลเดอร์เพลง
+
 ### Tips / ปัญหาที่พบบ่อย
 
 - **No sound on first open** — click anywhere on the page once (browsers block audio until you interact). / ไม่มีเสียง: คลิกที่หน้าเว็บหนึ่งครั้ง
+- **YouTube 403** — the player requests fresh audio links up to three times. If all fail, try again later. For full YouTube support, keep Deno or Node.js 22+ on the server PATH. / หาก YouTube ตอบ 403 ระบบจะขอลิงก์เสียงใหม่ รวมไม่เกิน 3 ครั้ง
 - **YouTube downloads fail** — update yt-dlp: `uv lock --upgrade-package yt-dlp && uv sync`. / ดึงเพลงไม่ได้: อัปเดต yt-dlp ด้วยคำสั่งนี้
 - **Separation can't keep up** — switch to the faster "RoFormer" model in the Library tab. / แยกเสียงไม่ทัน: เปลี่ยนเป็นโมเดล "RoFormer"
-- Thai lyrics coverage on LRCLIB is limited; karaoke videos with on-screen lyrics work well as an alternative. / เนื้อเพลงไทยใน LRCLIB ยังไม่ครบ ใช้วิดีโอคาราโอเกะที่มีเนื้อบนจอแทนได้
+- For Thai songs, search by artist and title or paste a Siamzone song URL into the lyrics search box. Siamzone lookup uses artist listings and a small alias list. A page layout change can break lookup. / ค้นหาด้วยชื่อศิลปินและเพลง หรือวางลิงก์หน้าเพลงจาก Siamzone ในช่องค้นหาเนื้อเพลง
+- **หาเนื้อเพลงที่ Google** opens Google in a new tab on the device you click from. It searches for the artist and track followed by “lyric”, falling back to video metadata when needed. Reading results leaves saved lyrics unchanged. / กด **หาเนื้อเพลงที่ Google** เพื่ออ่านเนื้อเพลงในแท็บใหม่ได้เลย โดยไม่ต้องวางข้อความหรือเปลี่ยนเนื้อเพลงเดิม
+- **Paste lyrics** — choose **วางเนื้อเพลง** in the lyrics header. For lyrics you have permission to use, **วางจากคลิปบอร์ดและซิงก์** reads the clipboard once and saves multiline text immediately, replacing the previous lyrics. To review first, paste into the editor and press **บันทึกและซิงก์** or ⌘/Ctrl+Enter. If clipboard access is unavailable, use normal paste. / กด **วางเนื้อเพลง** แล้ววางข้อความเพื่อตรวจทานก่อนบันทึก หรือกด **วางจากคลิปบอร์ดและซิงก์** เพื่อบันทึกข้อความหลายบรรทัดแทนเนื้อเพลงเดิมทันที
+- **Whisper · 30%** shows progress during a first play. Whisper listens in overlapping 30-second windows as vocals become available, with playback taking priority. Early highlights can change as more lines are matched. Only final timings are cached. / Whisper เริ่มจับจังหวะเมื่อมีเสียงร้องพร้อมพอ โดยไม่ต้องรอจนแยกเสียงทั้งเพลง เวลาที่แสดงระหว่างประมวลผลอาจเปลี่ยนได้
+- **Whisper · จับจังหวะรายคำ** means highlights follow matched vocal timestamps, including pauses within a line. This works with LRCLIB, Siamzone and pasted lyrics. The original LRC stays intact. Lines without reliable word matches use the existing highlight estimate. / ระบบใช้ Whisper จับจังหวะจากเสียงร้องกับเนื้อเพลงทุกแหล่ง รวมถึงเพลงที่มีเวลาอยู่แล้ว โดยเก็บเวลา LRC เดิมไว้
+- **LRC** results include timestamps. **TXT** results are displayed while local Whisper aligns them during vocal separation. **Whisper ≈** indicates an approximate transcription when no confident match or alignment is available. / LRC มีเวลาอยู่แล้ว ส่วน TXT ต้องรอ AI จับจังหวะ หากขึ้น Whisper ≈ เป็นข้อความถอดเสียงที่อาจผิดได้
+- Searches send title and artist queries to lyrics providers. Vocal matching uses the local transcript. Opening a song keeps previously saved lyrics. Use the lyrics search button to replace a wrong match. / การค้นหาส่งคำค้นไปยังเว็บไซต์เนื้อเพลง การเทียบกับเสียงร้องทำในเครื่อง หากเคยเก็บเนื้อเพลงผิดให้กดค้นหาเพื่อเลือกใหม่
 
 ## Legal notice / Disclaimer
 

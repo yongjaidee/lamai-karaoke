@@ -57,6 +57,12 @@ for pkg in uv ffmpeg; do
   ok "$pkg"
 done
 
+# yt-dlp requires a JavaScript runtime for full YouTube support.
+if ! command -v deno >/dev/null && ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' 2>/dev/null; then
+  say "Installing Deno for YouTube downloads"
+  brew install deno
+fi
+
 # 4. Download / update the project ----------------------------------------------
 if [[ -d "$DIR/.git" ]]; then
   say "Updating $DIR"

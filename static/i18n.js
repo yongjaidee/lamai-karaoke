@@ -57,14 +57,19 @@ const DE = {
   "คลัง + YouTube": "Mit YouTube",
   "คลังเท่านั้น": "Nur Bibliothek",
   "จำกัดที่": "Limit",
-  "ขนาดคลังสูงสุด": "Maximale Bibliotheksgröße",
+  "ขนาดแคชเพลงทั่วไปสูงสุด": "Maximaler Cache für Lieder ohne Herz",
+  "แคชเพลงทั่วไป": "Cache",
+  "เพลงโปรดไม่นับรวมในเพดาน": "Favoriten zählen nicht zum Limit",
+  "เพลงโปรดได้รับการป้องกันและไม่นับรวมในเพดาน": "Favoriten sind geschützt und zählen nicht zum Limit",
+  "เอาออกจากเพลงโปรดก่อนลบ": "Vor dem Löschen aus den Favoriten entfernen",
+  "ไม่พบเพลงในคลัง": "Lied nicht in der Bibliothek gefunden",
   "ไม่จำกัด": "Unbegrenzt",
   "{1} เพลง · {2}": "{1} Lieder · {2}",
   "{1} เพลง": "{1} Lieder",
-  "เกินเพดานแล้วจะลบเพลงที่ไม่ได้เปิดนานที่สุดเอง เปิดใหม่ได้เสมอ (รอแยกเสียงใหม่ ~6 วิ)":
-    "Über dem Limit werden die am längsten nicht geöffneten Lieder automatisch gelöscht. Erneutes Öffnen geht immer (neue Trennung dauert ~6 s)",
+  "เมื่อแคชเต็ม จะลบเฉพาะเสียงและวิดีโอของเพลงทั่วไปที่ไม่ได้เปิดนานที่สุด เก็บเนื้อเพลงและเวลาไว้":
+    "Bei vollem Cache werden Audio und Video der ältesten Nicht-Favoriten entfernt. Liedtexte und Zeitmarken bleiben erhalten.",
   "ไม่จำกัดขนาด คลังจะโตขึ้นเรื่อย ๆ ลบเองได้ที่ปุ่ม \"ลบ\"": "Unbegrenzt – die Bibliothek wächst weiter. Lieder lassen sich mit „Löschen“ entfernen",
-  "ลบเพลงที่ไม่ได้เปิดนานที่สุดออก {1} เพลง ให้อยู่ในเพดาน": "{1} lange nicht geöffnete Lieder gelöscht, um im Limit zu bleiben",
+  "ล้างแคช {1} เพลงแล้ว ยังเก็บเนื้อเพลงและเวลาไว้": "Cache für {1} Lieder geleert. Liedtexte und Zeitmarken bleiben erhalten.",
   "ยังไม่มีเพลงในคลัง เพลงที่เคยเปิดจะเก็บไว้ตรงนี้ เปิดซ้ำได้ทันทีไม่ต้องแยกใหม่":
     "Noch keine Lieder in der Bibliothek. Geöffnete Lieder landen hier und lassen sich ohne erneute Trennung sofort wieder abspielen",
   "ยังไม่มีเพลงโปรด กดรูปหัวใจที่เพลงในคลัง หรือข้างชื่อเพลงที่กำลังเล่น":
@@ -174,6 +179,25 @@ const DE = {
   "จอหลักยังไม่ได้เลือกเพลง เลือกเพลงจากรายการได้เลย": "Auf dem Hauptbildschirm läuft noch nichts – wähle einfach ein Lied aus der Liste",
   "โหมดรีโมต: เลือกเพลงจากรายการ แล้วเพลงจะเล่นที่จอหลัก": "Fernbedienung: Wähle ein Lied aus der Liste, es läuft auf dem Hauptbildschirm",
   "เนื้อเพลง": "Liedtext",
+  "ชื่อเพลง ศิลปิน หรือ URL (Siamzone)": "Titel, Künstler oder URL (Siamzone)",
+  "ยกเลิก": "Abbrechen",
+  "วางเนื้อเพลงหรือ LRC ที่นี่": "Liedtext oder LRC hier einfügen",
+  "บันทึกและซิงก์": "Speichern und synchronisieren",
+  "วางจากคลิปบอร์ดและซิงก์": "Einfügen und synchronisieren",
+  "เนื้อเพลงยาวเกิน 30,000 ตัวอักษร": "Der Liedtext ist länger als 30.000 Zeichen",
+  "{1} บรรทัด": "{1} Zeilen",
+  "วางเนื้อเพลง": "Liedtext einfügen",
+  "หาเนื้อเพลงที่ Google": "Liedtext bei Google suchen",
+  "วางเนื้อเพลงที่มีสิทธิ์ใช้ ระบบจะจับเวลาด้วยเสียงร้องในเครื่อง": "Füge einen Text ein, den du verwenden darfst. Die Zeitmarken werden lokal aus dem Gesang ermittelt.",
+  "เนื้อเพลง / LRC": "Liedtext / LRC",
+  "ใช้แทนเนื้อเพลงเดิม": "Bisherigen Text ersetzen",
+  "กรุณาวางเนื้อเพลง": "Bitte füge einen Liedtext ein",
+  "บันทึกไม่ได้ ตรวจสอบเนื้อเพลง": "Speichern fehlgeschlagen. Bitte Text prüfen.",
+  "รอ AI ฟังเสียงร้อง · กดค้นหาเพื่อเลือกเนื้อเพลงเอง": "Warte auf die Gesangserkennung · Über die Suche kannst du selbst einen Text wählen",
+  "AI จับเวลาไม่ได้ · กดค้นหาเพื่อเลือกเนื้อเพลงอื่น": "Keine Zeitmarken verfügbar · Wähle über die Suche einen anderen Text",
+  "เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง": "Verbindung fehlgeschlagen, bitte erneut versuchen",
+  "ไม่พบเนื้อเพลง ลองค้นหาด้วยชื่อเพลงหรือศิลปิน": "Kein Text gefunden. Suche nach Titel oder Künstler",
+  "AI ถอดจากเสียงร้อง อาจมีคำผิด": "Automatisch transkribiert, Fehler möglich",
   "เนื้อเพลงจะขึ้นตรงนี้เมื่อเลือกเพลง": "Hier erscheint der Liedtext, sobald ein Lied gewählt ist",
   "เนื้อเพลงจะขึ้นตรงนี้เมื่อจอหลักเล่นเพลง": "Hier erscheint der Liedtext, sobald der Hauptbildschirm ein Lied spielt",
   "ไฮไลต์เนื้อที่กำลังร้อง: อัตโนมัติ = ทีละคำเมื่อจับจังหวะได้มั่นใจ ไม่งั้นทั้งบรรทัด":
@@ -184,6 +208,7 @@ const DE = {
   "ทีละบรรทัด": "Zeilenweise",
   "เนื้อเพลงเร็วขึ้น 0.5 วินาที": "Text 0,5 s früher",
   "เนื้อเพลงช้าลง 0.5 วินาที": "Text 0,5 s später",
+  "กลับไปที่เนื้อเพลง": "Zurück zum Liedtext",
   "ค้นหาเนื้อเพลงใหม่": "Liedtext neu suchen",
   "ค้นหาเนื้อเพลง": "Liedtext suchen",
   "กำลังหาเนื้อเพลง…": "Suche Liedtext…",
@@ -198,6 +223,9 @@ const DE = {
   "ยาวเท่าเพลงนี้": "Gleiche Länge",
   "ยาวกว่า {1}": "{1} länger",
   "สั้นกว่า {1}": "{1} kürzer",
+  "Whisper · จับจังหวะรายคำ{1}": "Whisper · Wortzeiten{1}",
+  "ใช้เวลาจากเสียงร้องในคำที่จับคู่ได้": "Erkannte Wörter folgen den Zeitmarken des Gesangs",
+  "Whisper · รอแยกเสียง{1}": "Whisper · Warte auf Spurtrennung{1}",
   "จับจังหวะด้วย AI แล้ว{1}": "Per KI synchronisiert{1}",
   "AI กำลังฟังเนื้อเพลง {1}%{2}": "KI hört den Text ab {1} %{2}",
   "AI รอคิวฟังเนื้อเพลง{1}": "KI-Synchronisierung wartet{1}",
@@ -206,8 +234,8 @@ const DE = {
   "เลื่อน{1}": "Versatz{1}",
   "AI ฟังเสียงร้องแล้วจับเวลาทีละบรรทัด ยังไม่ตรงคลิกบรรทัดที่กำลังร้องอยู่":
     "Die KI hat den Gesang abgehört und jede Zeile getimt. Passt es nicht, klicke auf die gerade gesungene Zeile",
-  "ฟังเสียงร้องที่แยกแล้วเพื่อจับเวลาเนื้อเพลงทีละบรรทัด ทำตอนว่างจากการแยกเสียง":
-    "Hört den getrennten Gesang ab, um jede Zeile zu timen – läuft, wenn gerade nichts getrennt wird",
+  "ฟังเสียงร้องทีละช่วงเพื่อจับเวลาเนื้อเพลง":
+    "Synchronisiert den Liedtext abschnittsweise mit dem Gesang",
   "จับเวลาเนื้อเพลงกับเสียงร้องจริงทีละบรรทัด ยังไม่ตรงคลิกบรรทัดที่กำลังร้องอยู่":
     "Jede Zeile am echten Gesang ausgerichtet. Passt es nicht, klicke auf die gerade gesungene Zeile",
   "เนื้อเพลงอาจเป็นคนละเวอร์ชันกับวิดีโอ คลิกบรรทัดที่กำลังร้องอยู่เพื่อตั้งจังหวะ":
@@ -263,6 +291,8 @@ const DE = {
 
   // ---------------------------------------------------------------- สถานะการเตรียมเพลง
   "เข้าคิว…": "In der Queue…",
+  "กำลังลองดาวน์โหลดจาก YouTube อีกครั้ง ({1}/{2})…": "Erneuter Download von YouTube ({1}/{2})…",
+  "YouTube ปฏิเสธการดาวน์โหลด (403) ลองอีกครั้งภายหลัง": "YouTube hat den Download abgelehnt (403). Bitte später erneut versuchen.",
   "กำลังดึงเสียงจาก YouTube…": "Lade Ton von YouTube…",
   "กำลังแยกเสียงด้วย AI {1}/{2} ช่วง": "KI trennt Spuren {1}/{2}",
   "เร็วกว่าเวลาจริง {1}×": "{1}× schneller als Echtzeit",

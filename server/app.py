@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -24,8 +25,9 @@ from ipaddress import ip_address, ip_network
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from . import lyric_search as lookup
 from .engine import CHUNK_SEC, PROFILES, SR, STEMS, Engine, Song, pipeline_of, profile_of
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -223,6 +225,15 @@ def dir_size(d: Path) -> int:
 # ---------------------------------------------------------------- search
 
 
+def ydl_options(**options):
+    return {"quiet": True, "no_warnings": True, "color": "never",
+            "js_runtimes": {"deno": {}, "node": {}}, **options}
+
+
+def download_error(exc: Exception) -> str:
+    return re.sub(r"(?:\x1b)?\[[0-9;]*m", "", str(exc)).removeprefix("ERROR: ").strip()
+
+
 @app.get("/api/search")
 def search(q: str, limit: int = 15):
     import yt_dlp
@@ -232,12 +243,12 @@ def search(q: str, limit: int = 15):
         return []
     m = re.search(r"(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})", q)
     query = f"https://www.youtube.com/watch?v={m.group(1)}" if m else f"ytsearch{max(1, min(limit, 30))}:{q}"
-    opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True}
+    opts = ydl_options(extract_flat="in_playlist", skip_download=True)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(query, download=False)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(502, f"ค้นหาไม่สำเร็จ: {str(e)[-200:]}") from e
+        raise HTTPException(502, f"ค้นหาไม่สำเร็จ: {download_error(e)[-200:]}") from e
     entries = info.get("entries") if "entries" in info else [info]
     out = []
     for it in entries or []:
@@ -268,12 +279,12 @@ def related(vid: str):
     if hit and time.time() - hit[0] < 3600:
         items = hit[1]
     else:
-        opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True, "playlistend": 40}
+        opts = ydl_options(extract_flat="in_playlist", skip_download=True, playlistend=40)
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}&list=RD{vid}", download=False)
         except Exception as e:  # noqa: BLE001
-            raise HTTPException(502, f"หาเพลงแนวเดียวกันไม่สำเร็จ: {str(e)[-200:]}") from e
+            raise HTTPException(502, f"หาเพลงแนวเดียวกันไม่สำเร็จ: {download_error(e)[-200:]}") from e
         items = []
         for it in info.get("entries") or []:
             v, dur = it.get("id"), it.get("duration") or 0
@@ -298,7 +309,7 @@ def suggest(q: str, hl: str = "th"):
     if LIBRARY.exists():
         for d in LIBRARY.iterdir():
             meta = read_meta(d)
-            if meta and ql in (meta.get("title", "") + " " + meta.get("channel", "")).lower():
+            if meta and not meta.get("media_evicted") and ql in (meta.get("title", "") + " " + meta.get("channel", "")).lower():
                 lib.append({"id": d.name, "title": meta.get("title") or d.name, "channel": meta.get("channel", ""),
                             "duration": meta.get("duration", 0), "thumbnail": meta.get("thumbnail") or f"https://i.ytimg.com/vi/{d.name}/mqdefault.jpg",
                             "cached": bool(meta.get("complete"))})
@@ -318,42 +329,63 @@ def suggest(q: str, hl: str = "th"):
 # ---------------------------------------------------------------- prepare
 
 
-def download_and_attach(song: Song) -> None:
+AUDIO_ATTEMPTS = 3
+
+
+def download_audio(song: Song, workspace: Path):
     import yt_dlp
 
+    for attempt in range(1, AUDIO_ATTEMPTS + 1):
+        song.download_attempt = attempt
+        if attempt > 1:
+            time.sleep(attempt - 1)
+        # A new extraction gets a fresh media URL. Never resume a partial file
+        # from a previous attempt, which may have selected another format.
+        opts = {"format": "bestaudio/best", "outtmpl": str(workspace / f"dl-{attempt}.%(ext)s"),
+                "noplaylist": True, "noprogress": True}
+        try:
+            with yt_dlp.YoutubeDL(ydl_options(**opts)) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={song.vid}", download=True)
+                return info, Path(ydl.prepare_filename(info))
+        except yt_dlp.utils.DownloadError as exc:
+            if "HTTP Error 403" not in str(exc):
+                raise
+            if attempt == AUDIO_ATTEMPTS:
+                raise RuntimeError("YouTube ปฏิเสธการดาวน์โหลด (403) ลองอีกครั้งภายหลัง") from exc
+
+
+def download_and_attach(song: Song) -> None:
     d = song.dir
     try:
         src = d / "source.wav"
         if not src.exists():
             song.stage = "downloading"
-            opts = {"format": "bestaudio/best", "outtmpl": str(d / "dl.%(ext)s"),
-                    "noplaylist": True, "quiet": True, "no_warnings": True}
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(f"https://www.youtube.com/watch?v={song.vid}", download=True)
-                dl = Path(ydl.prepare_filename(info))
-            meta = read_meta(d) or {}
-            meta.update({
-                "id": song.vid,
-                "title": info.get("title") or song.vid,
-                "channel": info.get("channel") or info.get("uploader") or "",
-                "artist": info.get("artist") or "",
-                "track": info.get("track") or "",
-                "duration": info.get("duration") or 0,
-                "thumbnail": f"https://i.ytimg.com/vi/{song.vid}/mqdefault.jpg",
-                "added": time.time(),
-                "complete": False,
-            })
-            write_meta(d, meta)
-            tmp = d / "source.tmp.wav"
-            p = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", str(dl),
-                                "-ac", "2", "-ar", str(SR), str(tmp)], capture_output=True, text=True)
-            dl.unlink(missing_ok=True)
-            if p.returncode != 0:
-                raise RuntimeError(p.stderr[-400:])
-            tmp.replace(src)
+            with tempfile.TemporaryDirectory(dir=d) as workspace:
+                info, dl = download_audio(song, Path(workspace))
+                tmp = Path(workspace) / "source.wav"
+                p = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", str(dl),
+                                    "-ac", "2", "-ar", str(SR), str(tmp)], capture_output=True, text=True)
+                if p.returncode != 0:
+                    raise RuntimeError(p.stderr[-400:])
+                meta = read_meta(d) or {}
+                meta.pop("media_evicted", None)
+                meta.update({
+                    "id": song.vid,
+                    "title": info.get("title") or song.vid,
+                    "channel": info.get("channel") or info.get("uploader") or "",
+                    "artist": info.get("artist") or "",
+                    "track": info.get("track") or "",
+                    "duration": info.get("duration") or 0,
+                    "thumbnail": f"https://i.ytimg.com/vi/{song.vid}/mqdefault.jpg",
+                    "added": time.time(),
+                    "complete": False,
+                })
+                write_meta(d, meta)
+                tmp.replace(src)
         engine.attach_audio(song, src)
     except Exception as e:  # noqa: BLE001
-        song.stage, song.error = "error", str(e)[-500:]
+        song.error = download_error(e)[-500:]
+        song.stage = "error"
 
 
 # ---------------------------------------------------------------- video (สำรอง)
@@ -387,8 +419,8 @@ def fetch_video(vid: str) -> None:
     d = LIBRARY / vid
     try:
         d.mkdir(parents=True, exist_ok=True)
-        opts = {"format": VIDEO_FMT, "outtmpl": str(d / "video.part.%(ext)s"), "noplaylist": True,
-                "quiet": True, "no_warnings": True, "noprogress": True, "retries": 5, "fragment_retries": 5}
+        opts = ydl_options(format=VIDEO_FMT, outtmpl=str(d / "video.part.%(ext)s"), noplaylist=True,
+                           noprogress=True, retries=5, fragment_retries=5)
         for attempt in range(3):  # YouTube ตอบ 403 แบบสุ่มเป็นบางครั้ง ขอลิงก์ใหม่แล้วลองอีกทีมักได้
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
@@ -407,7 +439,7 @@ def fetch_video(vid: str) -> None:
     except Exception as e:  # noqa: BLE001
         for f in d.glob("video.part.*"):
             f.unlink(missing_ok=True)
-        video_jobs[vid] = {"state": "error", "error": str(e)[-300:]}
+        video_jobs[vid] = {"state": "error", "error": download_error(e)[-300:]}
 
 
 @app.get("/api/songs/{vid}/video/state")
@@ -419,7 +451,7 @@ def get_video_state(vid: str):
 def start_video(vid: str):
     """เริ่มดึงภาพวิดีโอมาเก็บในเครื่อง (เรียกซ้ำได้ ถ้ามีอยู่แล้ว/กำลังดึงอยู่ก็แค่บอกสถานะ)"""
     vid = check_vid(vid)
-    with video_lock:
+    with user_lock, video_lock:
         info = video_info(vid)
         if info["state"] in ("none", "error"):
             video_jobs[vid] = {"state": "downloading"}
@@ -437,7 +469,7 @@ def get_video(vid: str):
     return FileResponse(f, media_type=VIDEO_TYPES[f.suffix])  # รองรับ Range (เลื่อนตำแหน่งได้)
 
 
-def song_state(vid: str) -> Song:
+def song_state(vid: str, *, prefetch=False) -> Song:
     """คืนสถานะเพลง สร้างงานใหม่ถ้ายังไม่มี"""
     s = engine.get(vid)
     d = LIBRARY / vid
@@ -458,9 +490,9 @@ def song_state(vid: str) -> Song:
         s.n_chunks = meta["n_chunks"]
         s.duration = meta["duration"]
         s.done = set(range(s.n_chunks))
-        engine.register(s)
+        engine.register(s, activate=not prefetch)
         return s
-    engine.register(s)
+    engine.register(s, activate=not prefetch)
     threading.Thread(target=download_and_attach, args=(s,), daemon=True).start()
     return s
 
@@ -472,6 +504,8 @@ def status_dict(s: Song) -> dict:
     return {
         "id": s.vid,
         "stage": s.stage,
+        "download_attempt": s.download_attempt,
+        "download_limit": AUDIO_ATTEMPTS,
         "error": s.error,
         "duration": s.duration,
         "chunk_sec": CHUNK_SEC,
@@ -495,11 +529,13 @@ def model_info() -> dict:
 
 
 @app.post("/api/songs/{vid}/prepare")
-def prepare(vid: str):
-    s = song_state(check_vid(vid))
-    engine.touch(vid)  # เพลงที่มีอยู่แล้วไม่ผ่าน register ต้องตั้งเป็นเพลงปัจจุบันเอง
-    mark_played(s.dir)
-    in_use[vid] = time.time()
+def prepare(vid: str, prefetch: bool = False):
+    with user_lock:
+        s = song_state(check_vid(vid), prefetch=prefetch)
+        if not prefetch:
+            engine.touch(vid)
+            mark_played(s.dir)
+        in_use[vid] = time.time()
     threading.Thread(target=enforce_limit, daemon=True).start()
     return status_dict(s)
 
@@ -529,7 +565,6 @@ def chunk(vid: str, i: int, stem: str):
 
 SETTINGS_F = LIBRARY / "settings.json"
 DEFAULT_MAX_GB = float(os.environ.get("KARAOKE_MAX_GB", "5"))
-evict_lock = threading.Lock()
 # เพลงที่อุปกรณ์ใดก็ตามเพิ่งเปิด/โหลดเสียง: vid -> เวลา; ห้ามลบระหว่างนี้
 in_use: dict[str, float] = {}
 IN_USE_SEC = 15 * 60
@@ -565,16 +600,31 @@ def last_played(d: Path) -> float:
 # ---------------------------------------------------------------- เพลงโปรด + ประวัติการร้อง
 # เก็บแยกจากโฟลเดอร์เพลง: {"fav": {vid: เวลาที่กด}, "plays": {vid: {"n": ครั้ง, "last": เวลา}}}
 USER_F = LIBRARY / "user.json"
+# Serialize favorite changes, media cleanup, preparation and deletion.
 user_lock = threading.Lock()
 
 
+def song_dirs():
+    return (d for d in LIBRARY.iterdir() if VID_RE.fullmatch(d.name) and not d.is_symlink() and d.is_dir())
+
+
 def read_user() -> dict:
+    # Call under user_lock. Either copy protects a song, even after a failed write.
     try:
         u = json.loads(USER_F.read_text("utf-8"))
-    except Exception:  # noqa: BLE001
+    except (FileNotFoundError, ValueError):
         u = {}
-    u.setdefault("fav", {})
-    u.setdefault("plays", {})
+    if not isinstance(u, dict):
+        u = {}
+    for key in ("fav", "plays"):
+        if not isinstance(u.get(key), dict):
+            u[key] = {}
+    for d in song_dirs():
+        marker = d / ".favorite"
+        if marker.exists():
+            u["fav"].setdefault(d.name, marker.stat().st_mtime)
+        elif d.name in u["fav"]:
+            marker.touch()  # backfill favorites saved before per-song markers
     return u
 
 
@@ -584,32 +634,64 @@ def write_user(u: dict) -> None:
     tmp.replace(USER_F)
 
 
+def media_files(d: Path):
+    # Only generated media counts toward the cache limit. Keep small song records in place.
+    for f in d.iterdir():
+        if f.is_symlink():
+            continue
+        if f.name == "chunks" and f.is_dir():
+            yield from (p for p in f.iterdir() if p.is_file() and not p.is_symlink()
+                        and (p.suffix == ".flac" or p.name == "pipeline.txt"))
+        elif f.is_file() and (f.name in ("source.wav", "source.tmp.wav")
+                              or f.name.startswith(("dl.", "video.part."))
+                              or (f.stem == "video" and f.suffix in VIDEO_TYPES)):
+            yield f
+
+
+def media_size(d: Path) -> int:
+    size = 0
+    for f in media_files(d):
+        with contextlib.suppress(FileNotFoundError):
+            size += f.stat().st_size
+    return size
+
+
+def processing(vid: str) -> bool:
+    song = engine.get(vid)
+    job = engine.tx.get(vid)
+    return bool((song and song.stage not in ("done", "error"))
+                or (job and job.state in ("queued", "running"))
+                or video_jobs.get(vid, {}).get("state") == "downloading")
+
+
 def enforce_limit() -> list[str]:
-    """ถ้าคลังเกินเพดาน ลบเพลงที่ไม่ได้เปิดนานที่สุดจนกว่าจะไม่เกิน
-    ไม่แตะเพลงที่กำลังเตรียม หรือมีอุปกรณ์ไหนเปิด/เล่นอยู่ใน 15 นาทีที่ผ่านมา
-    (ถ้าทุกเพลงกำลังใช้อยู่ คลังอาจเกินเพดานชั่วคราว)"""
-    max_gb = get_max_gb()
-    if max_gb <= 0:
-        return []
-    favs = read_user()["fav"]  # เพลงโปรดไม่ถูกลบอัตโนมัติ
-    with evict_lock:
-        entries = [(last_played(d), dir_size(d), d) for d in LIBRARY.iterdir() if d.is_dir()]
+    """Evict least recently played regular media. Never charge favorites or saved lyrics."""
+    with user_lock:
+        max_gb = get_max_gb()
+        if max_gb <= 0:
+            return []
+        favs = read_user()["fav"]
+        entries = [(last_played(d), media_size(d), d) for d in song_dirs() if d.name not in favs]
         total = sum(size for _, size, _ in entries)
         removed = []
         for _, size, d in sorted(entries, key=lambda e: e[0]):
             if total <= max_gb * 1e9:
                 break
-            s = engine.get(d.name)
-            busy = s and s.stage not in ("done", "error")
             recent = time.time() - in_use.get(d.name, 0) < IN_USE_SEC
-            if d.name == engine.active or busy or recent or d.name in favs:
+            if not size or d.name == engine.active or processing(d.name) or recent:
                 continue
+            meta = read_meta(d)
+            if meta is None and (d / "meta.json").exists():
+                continue
+            if meta is not None:
+                # Invalidate the ready flag before removing any chunks, even on interruption.
+                meta.update(complete=False, media_evicted=True)
+                write_meta(d, meta)
             engine.songs.pop(d.name, None)
-            shutil.rmtree(d, ignore_errors=True)
+            for f in media_files(d):
+                f.unlink(missing_ok=True)
             total -= size
             removed.append(d.name)
-        if removed:
-            print(f"[คลังเพลง] เกิน {max_gb:g} GB ลบเพลงที่ไม่ได้เปิดนานที่สุด: {removed}")
         return removed
 
 
@@ -619,19 +701,31 @@ engine.on_finish = lambda song: threading.Thread(target=enforce_limit, daemon=Tr
 
 @app.get("/api/library")
 def library():
-    songs, u = [], read_user()
-    for d in LIBRARY.iterdir():
-        if d.is_dir() and (m := read_meta(d)):
-            m["fav"] = d.name in u["fav"]
+    songs = []
+    total = favorite = regular = 0
+    with user_lock:
+        u = read_user()
+        for d in song_dirs():
+            size = dir_size(d)
+            total += size
+            fav = d.name in u["fav"]
+            if fav:
+                favorite += size
+            else:
+                regular += media_size(d)
+            m = read_meta(d)
+            if not m or m.get("media_evicted"):
+                continue
+            m["fav"] = fav
             pl = u["plays"].get(d.name) or {}
             m["plays"], m["sung_at"] = pl.get("n", 0), pl.get("last", 0)
-            m["size_mb"] = round(dir_size(d) / 1e6, 1)
+            m["size_mb"] = round(size / 1e6, 1)
             m["played"] = last_played(d)
             m["model_name"] = PROFILES.get(profile_of(m.get("pipeline")) or "", {}).get("name", "วิธีเก่า")
             songs.append(m)
     songs.sort(key=lambda m: m["played"], reverse=True)
-    return {"songs": songs, "total_mb": round(sum(s["size_mb"] for s in songs), 1), "max_gb": get_max_gb(),
-            "model": model_info()}
+    return {"songs": songs, "total_mb": round(total / 1e6, 1), "favorite_mb": round(favorite / 1e6, 1),
+            "cache_mb": round(regular / 1e6, 1), "max_gb": get_max_gb(), "model": model_info()}
 
 
 class Fav(BaseModel):
@@ -643,11 +737,20 @@ def set_fav(vid: str, body: Fav):
     check_vid(vid)
     with user_lock:
         u = read_user()
+        d = LIBRARY / vid
+        if not d.is_dir() or d.is_symlink() or (read_meta(d) or {}).get("media_evicted"):
+            raise HTTPException(404, "ไม่พบเพลงในคลัง")
+        marker = d / ".favorite"
         if body.on:
+            marker.touch()
             u["fav"][vid] = time.time()
         else:
             u["fav"].pop(vid, None)
         write_user(u)
+        if not body.on:
+            marker.unlink(missing_ok=True)
+    if not body.on:
+        enforce_limit()
     return {"fav": body.on}
 
 
@@ -741,121 +844,128 @@ def get_model_info():
 
 @app.delete("/api/songs/{vid}")
 def delete_song(vid: str):
-    s = engine.get(check_vid(vid))
-    if s and s.stage not in ("done", "error"):
-        raise HTTPException(409, "เพลงนี้กำลังเตรียมอยู่ ลบไม่ได้ตอนนี้")
-    engine.songs.pop(vid, None)
-    in_use.pop(vid, None)
-    shutil.rmtree(LIBRARY / vid, ignore_errors=True)
+    check_vid(vid)
+    with user_lock:
+        if vid in read_user()["fav"]:
+            raise HTTPException(409, "เอาออกจากเพลงโปรดก่อนลบ")
+        if processing(vid):
+            raise HTTPException(409, "เพลงนี้กำลังเตรียมอยู่ ลบไม่ได้ตอนนี้")
+        engine.songs.pop(vid, None)
+        engine.tx.pop(vid, None)
+        in_use.pop(vid, None)
+        d = LIBRARY / vid
+        if d.is_dir() and not d.is_symlink():
+            shutil.rmtree(d)
     return {"ok": True}
 
 
-# ---------------------------------------------------------------- lyrics (LRCLIB)
+# ---------------------------------------------------------------- lyrics
 
 
-def clean_title(t: str) -> str:
-    t = re.sub(r"[\(\[【「].*?[\)\]】」]", " ", t)
-    t = re.sub(r"(?i)\b(official|music video|mv|lyrics?|audio|video|karaoke|hd|4k|m/v|visualizer)\b", " ", t)
-    return re.sub(r"\s+", " ", t).strip(" -|·")
+def transcript(d: Path):
+    path = d / "transcript.json"
+    return json.loads(path.read_text("utf-8")).get("words", []) if path.exists() else []
 
 
-def lrclib_search(q: str) -> list:
-    url = "https://lrclib.net/api/search?" + urllib.parse.urlencode({"q": q})
-    req = urllib.request.Request(url, headers={"User-Agent": "lamai-karaoke/0.1"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return json.loads(r.read().decode("utf-8"))
-
-
-def lrclib_get(lid: int) -> dict:
-    req = urllib.request.Request(f"https://lrclib.net/api/get/{lid}", headers={"User-Agent": "lamai-karaoke/0.1"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return json.loads(r.read().decode("utf-8"))
-
-
-def default_queries(meta: dict) -> list[str]:
-    """คำค้นเนื้อเพลงที่เดาจากข้อมูลวิดีโอ เรียงจากน่าจะตรงที่สุด"""
-    qs = []
-    if meta.get("track") and meta.get("artist"):
-        qs.append(f"{meta['artist']} {meta['track']}")
-    title = clean_title(meta.get("title", ""))
-    qs.append(title)
-    # "ชื่อเพลง - ศิลปิน" / "ศิลปิน - ชื่อเพลง": ลองแต่ละส่วน (ชื่อเพลงอย่างเดียวมักเจอมากกว่า)
-    parts = [x.strip() for x in re.split(r"\s[-–|]\s", title) if len(x.strip()) > 1]
-    if len(parts) > 1:
-        qs += parts
-    # ตัด "feat. ..." ออก (LRCLIB มักเก็บแค่ศิลปินหลัก)
-    qs += [re.sub(r"(?i)\s+(feat\.?|ft\.?)\s.*$", "", x) for x in qs]
-    return list(dict.fromkeys(x for x in qs if x))
+def save_lyrics(cache: Path, data: dict):
+    tmp = cache.with_suffix(f".{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+    tmp.replace(cache)
 
 
 @app.get("/api/songs/{vid}/lyrics/candidates")
 def lyrics_candidates(vid: str, q: str | None = None):
-    """เนื้อเพลงที่มีเวลากำกับซึ่งน่าจะตรงกับเพลงนี้ ให้ผู้ใช้เลือกเอง (เรียงตามความยาวเพลงที่ใกล้ที่สุด)"""
-    meta = read_meta(LIBRARY / check_vid(vid))
+    d = LIBRARY / check_vid(vid)
+    meta = read_meta(d)
     if not meta:
         raise HTTPException(404)
-    queries = [q.strip()] if q and q.strip() else default_queries(meta)
-    dur = meta.get("duration") or 0
-    seen, items = set(), []
-    for query in queries[:6]:
-        try:
-            found = lrclib_search(query)
-        except Exception:  # noqa: BLE001
-            continue
-        for r in found:
-            if not r.get("syncedLyrics") or r.get("id") in seen:
-                continue
-            seen.add(r["id"])
-            first = next((ln.split("]", 1)[-1].strip() for ln in r["syncedLyrics"].splitlines()
-                          if ln.split("]", 1)[-1].strip()), "")
-            items.append({"id": r["id"], "track": r.get("trackName", ""), "artist": r.get("artistName", ""),
-                          "duration": r.get("duration") or 0, "first": first[:60]})
-    if dur:
-        items.sort(key=lambda it: abs(it["duration"] - dur))
-    return {"query": queries[0] if queries else "", "duration": dur, "items": items[:10]}
+    ranked, errors = lookup.search(meta, q or "", transcript(d))
+    rows = [r for r, _ in ranked]
+    selected = rows[:10]
+    # Reserve one slot for the second catalog even when there are many releases.
+    if len(selected) == 10 and len({lookup.source(r) for r in selected}) == 1:
+        alternate = next((r for r in rows[10:] if lookup.source(r) != lookup.source(selected[0])), None)
+        if alternate:
+            selected[-1] = alternate
+    items = []
+    for row in selected:
+        text = row.get("syncedLyrics") or row.get("plainLyrics") or ""
+        first = next((line.strip() for line in re.sub(r"\[.*?\]", "", text).splitlines() if line.strip()), "")
+        items.append({"id": row["id"], "track": row["trackName"], "artist": row.get("artistName", ""),
+                      "duration": row.get("duration") or 0, "first": first[:60],
+                      "source": lookup.source(row), "timed": bool(row.get("syncedLyrics"))})
+    return {"query": q or next(iter(lookup.queries(meta)), ""), "duration": meta.get("duration") or 0,
+            "items": items, "errors": errors}
+
+
+class PastedLyrics(BaseModel):
+    text: str = Field(min_length=1, max_length=30000)
+
+
+@app.put("/api/songs/{vid}/lyrics/import")
+def import_lyrics(vid: str, body: PastedLyrics):
+    """Save user-supplied lyrics."""
+    d = LIBRARY / check_vid(vid)
+    meta = read_meta(d)
+    if not meta:
+        raise HTTPException(404)
+    text = body.text.strip()
+    if not text or re.match(r"https?://", text, re.I) or not re.sub(r"\[.*?\]", "", text).strip():
+        raise HTTPException(400, "กรุณาวางเนื้อเพลง")
+    timed = bool(parse_lrc(text))
+    data = {"found": True, "source": "Manual", "imported": True,
+            "title": meta.get("track") or meta.get("title", ""), "artist": meta.get("artist", ""),
+            "lrc": text if timed else "", "offset": 0, "shift": None}
+    if not timed:
+        data["plain"] = text
+    save_lyrics(d / "lyrics.json", data)
+    return data
 
 
 @app.get("/api/songs/{vid}/lyrics")
-def lyrics(vid: str, q: str | None = None, id: int | None = None):  # noqa: A002
+def lyrics(vid: str, q: str | None = None, id: str | None = None):
     d = LIBRARY / check_vid(vid)
     meta = read_meta(d)
     if not meta:
         raise HTTPException(404)
     cache = d / "lyrics.json"
     old = json.loads(cache.read_text("utf-8")) if cache.exists() else {}
-    if old and not q and id is None:
+    if not q and id is None and (old.get("lrc") or old.get("plain")):
         return old
-    queries = [q] if q else default_queries(meta)
-    dur = meta.get("duration") or 0
-    best = None
-    if id is not None:  # ผู้ใช้เลือกเนื้อเพลงจากรายการแนะนำ
+    errors = []
+    words = transcript(d)
+    if id is not None:
         try:
-            best = lrclib_get(id)
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(502, f"โหลดเนื้อเพลงไม่สำเร็จ: {e}") from e
-        queries = []
-    for query in filter(None, queries):
-        try:
-            synced = [r for r in lrclib_search(query) if r.get("syncedLyrics")]
-        except Exception:  # noqa: BLE001
-            continue
-        if not synced:
-            continue
-        if dur:
-            synced.sort(key=lambda r: abs((r.get("duration") or 0) - dur))
-        if q or not dur or abs((synced[0].get("duration") or 0) - dur) < 15:
-            best = synced[0]
+            best = lookup.fetch(id)
+        except lookup.PROVIDER_ERRORS as exc:
+            raise HTTPException(502, "โหลดเนื้อเพลงไม่สำเร็จ") from exc
+    else:
+        ranked, errors = lookup.search(meta, q or "", words)
+        best = None
+        for row, confident in ranked:
+            if not confident and not q:
+                continue
+            if lookup.source(row) == "Siamzone" and not row.get("plainLyrics"):
+                try:
+                    row = lookup.fetch(row["id"])
+                except lookup.PROVIDER_ERRORS:
+                    errors.append("Siamzone")
+                    continue
+            best = row
             break
-    result = {
-        "found": bool(best),
-        "title": (best or {}).get("trackName", ""),
-        "artist": (best or {}).get("artistName", ""),
-        "lrc": (best or {}).get("syncedLyrics", ""),
-        # เนื้อเพลงชุดใหม่: ค่าเลื่อนเวลาของชุดเดิมใช้ไม่ได้ (หน้าเว็บจะจับจังหวะใหม่เองจากเสียงร้อง)
-        "offset": 0 if id is not None or q else old.get("offset", 0),
-        "shift": None if id is not None or q else old.get("shift"),
-    }
-    cache.write_text(json.dumps(result, ensure_ascii=False), "utf-8")
+    if not best or not (best.get("syncedLyrics") or best.get("plainLyrics")):
+        # Do not cache a miss or a network outage. The UI can still request local transcription.
+        return {"found": False, "errors": errors, "retryWithVocals": not words and not q and id is None}
+    result = {"found": True, "source": lookup.source(best), "id": best["id"],
+              "title": best.get("trackName", ""), "artist": best.get("artistName", ""),
+              "lrc": best.get("syncedLyrics") or "", "offset": 0, "shift": None}
+    if not result["lrc"]:
+        result["plain"] = best["plainLyrics"]
+    if not q and id is None and cache.exists():
+        latest = json.loads(cache.read_text("utf-8"))
+        if latest != old and (latest.get("lrc") or latest.get("plain")):
+            return latest
+    save_lyrics(cache, result)
     return result
 
 
@@ -923,62 +1033,121 @@ def parse_lrc(lrc: str) -> list[tuple[float, str]]:
         for m, sec in re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\]", raw):
             if text:
                 out.append((int(m) * 60 + float(sec), text))
-    return sorted(out)
+    return sorted(out, key=lambda row: row[0])
 
 
-def sync_lines(lines: list[tuple[float, str]], words: list[dict]) -> dict | None:
+def sync_lines(lines: list[tuple[float, str]], words: list[dict], *, untimed=False, partial=False) -> dict | None:
     import numpy as np
 
-    T, TT = [], []
-    for w in words:
+    # Associate each normalized character with its interval within a Whisper
+    # token. Thai tokens often cover only part of a displayed word.
+    T, intervals = [], []
+    for idx, w in enumerate(words):
         cs = _chars(w["w"])
+        step = (w["e"] - w["s"]) / max(1, len(cs))
         for k, c in enumerate(cs):
-            T.append(ord(c)); TT.append(w["s"] + (w["e"] - w["s"]) * (k + 0.5) / len(cs))
-    L, LI = [], []
+            T.append(ord(c))
+            intervals.append((idx, w["s"] + step*k, w["s"] + step*(k+1)))
+    L, LI, lengths = [], [], []
     for i, (_, txt) in enumerate(lines):
-        for c in _chars(txt):
-            L.append(ord(c)); LI.append(i)
+        cs = _chars(txt)
+        lengths.append(len(cs))
+        for pos, c in enumerate(cs):
+            L.append(ord(c))
+            LI.append((i, pos))
     n, m = len(L), len(T)
-    if n < 10 or m < 10:
+    if n < 6 or m < 6 or n * m > 25_000_000:
         return None
-    MATCH, MIS, GAP_L, GAP_T = 2.0, -1.0, -1.0, -0.4  # ข้ามคำที่ Whisper ได้ยินแต่ไม่มีในเนื้อ (บทพูด ad-lib) ถูกกว่า
-    Tarr = np.array(T)
+    # Scale scores by five to represent the 0.4 transcript gap exactly.
+    # For a horizontal run ending at j, maximize best[k] + (j-k)*GAP_T
+    # over k <= j with a single NumPy prefix maximum per row.
+    MATCH, MIS, GAP_L, GAP_T = 10, -5, -5, -2
+    Tarr = np.array(T, dtype=np.int32)
     B = np.zeros((n + 1, m + 1), np.int8)
-    prev = np.zeros(m + 1, np.float32)  # ข้ามต้นทรานสคริปต์ได้ฟรี
+    prev = np.zeros(m + 1, np.int32)
+    gap = np.arange(m + 1, dtype=np.int32) * GAP_T
+    peak, endpoint = 0, (0, 0)
     for i in range(1, n + 1):
-        diag = prev[:-1] + np.where(Tarr == L[i - 1], MATCH, MIS)
+        diag = prev[:-1] + np.where(Tarr == L[i - 1], np.int32(MATCH), np.int32(MIS))
         up = prev[1:] + GAP_L
-        best = np.maximum(diag, up)
-        bt = np.where(diag >= up, 1, 2).astype(np.int8)
-        cur = np.empty(m + 1, np.float32)
-        cur[0] = prev[0] + GAP_L
-        bb = B[i]
-        c = cur[0]
-        for j in range(1, m + 1):  # ทางซ้าย (ข้ามตัวอักษรของทรานสคริปต์) ต้องคิดต่อเนื่อง
-            left = c + GAP_T
-            if best[j - 1] >= left:
-                c = best[j - 1]; bb[j] = bt[j - 1]
-            else:
-                c = left; bb[j] = 3
-            cur[j] = c
-        prev = cur
-    i, j = n, int(np.argmax(prev))  # ท้ายทรานสคริปต์ข้ามได้ฟรี
-    hits: dict[int, list[float]] = {}
+        row = np.empty_like(prev)
+        row[0] = prev[0] + GAP_L
+        row[1:] = np.maximum(diag, up)
+        prev = np.maximum.accumulate(row - gap) + gap
+        B[i, 1:] = np.where(prev[1:] > row[1:], 3, np.where(diag >= up, 1, 2))
+        if partial and (score := prev.max()) > peak:
+            peak, endpoint = score, (i, int(prev.argmax()))
+    # While Whisper is running, leave the unheard lyric suffix unpenalized.
+    i, j = endpoint if partial else (n, int(prev.argmax()))
+    hits = [[] for _ in lines]
     while i > 0 and j > 0:
         b = B[i, j]
         if b == 1:
             if L[i - 1] == T[j - 1]:
-                hits.setdefault(LI[i - 1], []).append(TT[j - 1])
+                line, pos = LI[i - 1]
+                hits[line].append((pos, *intervals[j - 1]))
             i -= 1; j -= 1
         elif b == 2:
             i -= 1
         else:
             j -= 1
     # เวลาเริ่ม-จบของบรรทัดที่จับคู่ได้มากพอ
-    raw = []
-    for k, (t, txt) in enumerate(lines):
-        ts = sorted(hits.get(k, [])); nc = len(_chars(txt))
-        raw.append((ts[0], ts[-1]) if nc and len(ts) >= max(2, 0.4 * nc) else None)
+    raw, curves = [], []
+    retained = 0
+    for matches, size in zip(hits, lengths):
+        # Repeated choruses can pull stray matches across an instrumental break.
+        # Keep the largest contiguous run for this line.
+        runs = [[]]
+        for match in reversed(matches):
+            if runs[-1] and match[2] - runs[-1][-1][3] > 5:
+                runs.append([])
+            runs[-1].append(match)
+        matches = max(runs, key=len)
+        if len(matches) < max(2, 0.4 * size):
+            raw.append(None)
+            curves.append([])
+            continue
+        # Each segment is [start seconds, end seconds, first character,
+        # exclusive end character]. Equal positions across a pause hold color.
+        segments = []
+        previous = None
+        for pos, token, start, end in matches:
+            if end <= start:
+                continue
+            if segments and token == previous:
+                segments[-1][1] = round(end, 3)
+                segments[-1][3] = pos + 1
+            else:
+                start = max(start, segments[-1][1]) if segments else start
+                if end <= start:
+                    continue
+                segments.append([round(start, 3), round(end, 3), pos, pos + 1])
+            previous = token
+        if segments:
+            retained += len(matches)
+        raw.append((segments[0][0], segments[-1][1]) if segments else None)
+        curves.append(segments if len(matches) >= .55 * size else [])
+
+    known = [i for i, anchor in enumerate(raw) if anchor]
+    if partial:
+        if not known:
+            return None
+        count = known[-1] + 1
+        lines, raw, curves = lines[:count], raw[:count], curves[:count]
+        n = sum(lengths[:count])
+        if retained < max(6, .6 * n):
+            return None
+    strong = (len(known) >= max(2, .5 * len(lines)) and retained >= .55 * n) or (len(lines) == 1 and retained == n)
+    if strong:
+        # Trust the performance even if a provider timed a different edit.
+        # Interpolate only the gaps between matched lines.
+        anchors = [raw[i][0] for i in known]
+        start = np.interp(range(len(lines)), [-1, *known, len(lines)], [0, *anchors, words[-1]["e"]])
+        return {"starts": [round(float(t), 2) for t in np.maximum.accumulate(start)],
+                "ends": [round(r[1], 2) if r else None for r in raw],
+                "matched": len(known), "lines": len(lines), "wordTiming": curves}
+    if untimed or partial:
+        return None
     d = [r[0] - lines[k][0] if r else None for k, r in enumerate(raw)]
     good = [x for x in d if x is not None]
     if len(good) < max(4, 0.3 * len(lines)):
@@ -990,7 +1159,7 @@ def sync_lines(lines: list[tuple[float, str]], words: list[dict]) -> dict | None
         med = float(np.median(near)) if near else float(np.median(good))
         out_d.append(d[k] if d[k] is not None and abs(d[k] - med) <= 1.5 else None)
     known = [k for k, x in enumerate(out_d) if x is not None]
-    if not known:
+    if len(known) < max(3, .25 * len(lines)):
         return None
     starts, ends = [], []
     for k, (t, _) in enumerate(lines):
@@ -1003,36 +1172,121 @@ def sync_lines(lines: list[tuple[float, str]], words: list[dict]) -> dict | None
             starts.append(round(raw[k][0], 2)); ends.append(round(raw[k][1], 2))
     for k in range(1, len(starts)):  # ลำดับต้องไม่สลับ
         starts[k] = max(starts[k], starts[k - 1] + 0.1)
-    return {"starts": starts, "ends": ends, "matched": len(known), "lines": len(lines)}
+    return {"starts": starts, "ends": ends, "matched": len(known), "lines": len(lines),
+            "wordTiming": [curve if delta is not None else [] for curve, delta in zip(curves, out_d)]}
+
+
+def whisper_lyrics(words):
+    # The transcript already carries exact token boundaries. Do not align it
+    # against itself or persist it as an external lyric selection.
+    lines, ends, curves = [], [], []
+    for group, text in lookup.transcript_groups(words):
+        pos, segments = 0, []
+        for word in group:
+            end = pos + len(_chars(word["w"]))
+            if end > pos and word["e"] > word["s"]:
+                segments.append([word["s"], word["e"], pos, end])
+            pos = end
+        lines.append((group[0]["s"], text))
+        ends.append(group[-1]["e"])
+        curves.append(segments)
+    return {"found": True, "source": "Whisper", "lrc": lookup.timed_text(lines), "offset": 0,
+            "aligned": {"starts": [t for t, _ in lines], "ends": ends, "wordTiming": curves}}
+
+
+def plain_lines(text):
+    return [(0, line.strip()) for line in text.splitlines()
+            if line.strip() and not re.fullmatch(r"\[.*?\]", line.strip())]
+
+
+def preview_sync(lyr, words):
+    """Provisional timing never replaces saved lyrics or the full-song match."""
+    if not words:
+        return None
+    if not (lyr.get("lrc") or lyr.get("plain")):
+        return whisper_lyrics(words)
+    timed = bool(lyr.get("lrc"))
+    lines = parse_lrc(lyr["lrc"]) if timed else plain_lines(lyr["plain"])
+    sync = sync_lines(lines, words, partial=True)
+    if not sync:
+        return None
+    count = sync["lines"]
+    if timed:
+        # Keep provider spacing for the part Whisper has not heard yet.
+        delta = sync["starts"][-1] - lines[count - 1][0]
+        sync["starts"].extend(round(t + delta, 2) for t, _ in lines[count:])
+        return {"aligned": sync}
+    return {"aligned": sync, "source": lyr.get("source"),
+            "lrc": lookup.timed_text(zip(sync["starts"], (text for _, text in lines))),
+            "tail": [text for _, text in lines[count:]]}
 
 
 @app.get("/api/songs/{vid}/lyrics/sync")
-def lyrics_sync(vid: str):
+def lyrics_sync(vid: str, fallback: bool = False, since: int = 0):
     """เวลาจริงของแต่ละบรรทัดจากการฟังเสียงร้อง (Whisper) ถ้ายังไม่พร้อมบอกสถานะ"""
     d = LIBRARY / check_vid(vid)
     meta = read_meta(d) or {}
     cache = d / "lyrics.json"
     lyr = json.loads(cache.read_text("utf-8")) if cache.exists() else {}
-    if not lyr.get("lrc"):
+    if not (lyr.get("lrc") or lyr.get("plain") or fallback):
         return {"state": "nolyrics"}
     tx_f = d / "transcript.json"
     if not tx_f.exists():
-        if not meta.get("complete"):
-            return {"state": "waiting"}  # รอแยกเสียงให้ครบก่อน
-        job = engine.want_transcript(vid, d, meta.get("n_chunks") or 0)
+        if meta.get("complete"):
+            job = engine.want_transcript(vid, d, meta.get("n_chunks") or 0)
+        else:
+            job = engine.tx.get(vid)
+            if not job:
+                return {"state": "waiting"}
         if not job:
             return {"state": "off"}
-        if job.state == "error":
-            return {"state": "error", "error": job.error}
-        return {"state": job.state, "progress": round(job.progress, 2)}
-    key = f"{hashlib.md5(lyr['lrc'].encode()).hexdigest()[:10]}:{int(tx_f.stat().st_mtime)}"
+        with engine.cv:
+            if job.state == "error":
+                return {"state": "error", "error": job.error}
+            pending = job.state != "done"
+            result = {"state": job.state, "progress": round(job.progress, 2), "revision": len(job.words)}
+            words = list(job.words) if pending and len(job.words) > since else []
+        if pending:
+            if words:
+                result["preview"] = preview_sync(lyr, words)
+            return result
+        if not tx_f.exists():
+            return {"state": "empty"}
+    version = f"words-v1:{tx_f.stat().st_mtime_ns}"
+    if not lyr.get("lrc"):
+        words = transcript(d)
+        if not words:
+            return {"state": "empty"}
+        if lyr.get("plain"):
+            lines = plain_lines(lyr["plain"])
+            aligned = sync_lines(lines, words, untimed=True)
+            if aligned:
+                lrc = lookup.timed_text(zip(aligned["starts"], (line for _, line in lines)))
+                # A manual choice made while alignment was running takes precedence.
+                if json.loads(cache.read_text("utf-8")) != lyr:
+                    return {"state": "changed"}
+                aligned["version"] = version
+                lyr.update(lrc=lrc, aligned=aligned)
+                save_lyrics(cache, lyr)
+                return {"state": "done", "lyrics": lyr}
+            if lyr.get("imported"):
+                # Keep the chosen words visible even if Whisper cannot time them.
+                return {"state": "unaligned"}
+        return {"state": "done", "lyrics": whisper_lyrics(words)}
+    if (lyr.get("aligned") or {}).get("version") == version:
+        return {"state": "done", **lyr["aligned"]}
+    key = f"{version}:{hashlib.md5(lyr['lrc'].encode()).hexdigest()[:10]}"
     if lyr.get("sync", {}).get("key") == key:
         return {"state": "done", **lyr["sync"]}
     words = json.loads(tx_f.read_text("utf-8")).get("words", [])
     res = sync_lines(parse_lrc(lyr["lrc"]), words)
     sync = {"key": key, **(res or {"starts": None})}
-    lyr["sync"] = sync
-    cache.write_text(json.dumps(lyr, ensure_ascii=False), "utf-8")
+    latest = json.loads(cache.read_text("utf-8"))
+    if latest.get("lrc") != lyr["lrc"]:
+        return {"state": "changed"}
+    latest.pop("aligned", None)
+    latest["sync"] = sync
+    save_lyrics(cache, latest)
     return {"state": "done", **sync}
 
 
@@ -1050,7 +1304,7 @@ def lyrics_offset(vid: str, body: Offset):
     data["offset"] = max(-60.0, min(60.0, round(body.offset, 2)))
     if body.shift is not None:
         data["shift"] = round(body.shift, 2)
-    cache.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+    save_lyrics(cache, data)
     return data
 
 
