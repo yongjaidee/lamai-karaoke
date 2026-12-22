@@ -898,6 +898,25 @@ def lyrics_candidates(vid: str, q: str | None = None):
             "items": items, "errors": errors}
 
 
+def clean_pasted_lyrics(text: str) -> str:
+    """Remove a three-song recommendation list only at a clear section boundary."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().casefold() != "you might also like":
+            continue
+        j = i + 1
+        entries = []
+        while j < len(lines) and not lines[j].strip().startswith("["):
+            if lines[j].strip():
+                entries.append(lines[j])
+            j += 1
+        if len(entries) == 6 and (j == len(lines) or re.fullmatch(
+                r"\[(?:pre[- ]?chorus|chorus|verse|bridge|outro|hook|refrain)\b[^]]*\]",
+                lines[j].strip(), re.I)):
+            return "\n".join(lines[:i] + lines[j:]).strip()
+    return text
+
+
 class PastedLyrics(BaseModel):
     text: str = Field(min_length=1, max_length=30000)
 
@@ -909,7 +928,8 @@ def import_lyrics(vid: str, body: PastedLyrics):
     meta = read_meta(d)
     if not meta:
         raise HTTPException(404)
-    text = body.text.strip()
+    original = body.text.strip()
+    text = clean_pasted_lyrics(original)
     if not text or re.match(r"https?://", text, re.I) or not re.sub(r"\[.*?\]", "", text).strip():
         raise HTTPException(400, "กรุณาวางเนื้อเพลง")
     timed = bool(parse_lrc(text))
@@ -918,7 +938,11 @@ def import_lyrics(vid: str, body: PastedLyrics):
             "lrc": text if timed else "", "offset": 0, "shift": None}
     if not timed:
         data["plain"] = text
-    save_lyrics(d / "lyrics.json", data)
+    if text != original:
+        data["originalPaste"] = original
+    with engine.cv:
+        save_lyrics(d / "lyrics.json", data)
+        engine.refresh_lyrics_language(vid, d, text, meta.get("n_chunks", 0) if meta.get("complete") else 0)
     return data
 
 
@@ -1245,7 +1269,7 @@ def lyrics_sync(vid: str, fallback: bool = False, since: int = 0):
                 return {"state": "error", "error": job.error}
             pending = job.state != "done"
             result = {"state": job.state, "progress": round(job.progress, 2), "revision": len(job.words)}
-            words = list(job.words) if pending and len(job.words) > since else []
+            words = list(job.words) if pending and len(job.words) != since else []
         if pending:
             if words:
                 result["preview"] = preview_sync(lyr, words)

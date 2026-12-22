@@ -133,6 +133,8 @@ class Transcribe:
     pos: float = 0.0       # ฟังถึงวินาทีที่เท่าไรแล้ว
     lang: str | None = None
     words: list = field(default_factory=list)
+    language_votes: list[str] = field(default_factory=list)
+    language_confirmed: bool = False
 
     @property
     def progress(self) -> float:
@@ -532,10 +534,36 @@ class Engine:
             self.cv.notify_all()
             return job
 
+    def refresh_lyrics_language(self, vid: str, d: Path, text: str, n_chunks: int) -> None:
+        """Retire stale work when a paste gives stronger language evidence."""
+        lang = self._text_lang(text, confident=True)
+        if not lang or not WHISPER_MODEL:
+            return
+        with self.cv:
+            job = self.tx.get(vid)
+            count = job.n_chunks if job else n_chunks
+            if not count:
+                return
+            cache = d / "transcript.json"
+            if cache.exists():
+                try:
+                    cached = json.loads(cache.read_text("utf-8"))
+                except (ValueError, OSError):
+                    cached = {"lang": "unknown"}
+                previous = cached.get("lang") or self._text_lang(
+                    " ".join(w["w"] for w in cached.get("words", [])), confident=True)
+                if not previous or previous == lang:
+                    return
+                cache.replace(d / "transcript.previous.json")
+            elif not job or job.lang == lang:
+                # A future job reads the saved paste before its first window.
+                return
+            self.tx[vid] = Transcribe(vid, d, count, lang=lang)
+            self.cv.notify_all()
+
     @staticmethod
     def _guess_lang(d: Path) -> str | None:
-        """ภาษาของเพลงจากเนื้อเพลง (หรือชื่อเพลง) ให้ Whisper ไม่ต้องเดาเอง
-        (เดาเองจากช่วงต้น MV ที่ไม่มีคนร้องมักได้ภาษาผิด แล้วฟังเป็นภาษาอื่นทั้งเพลง)"""
+        """Text hint for close audio scores, never a forced decoder language."""
         text = ""
         for name, key in (("lyrics.json", "lrc"), ("meta.json", "title")):
             try:
@@ -544,9 +572,19 @@ class Engine:
             except Exception:  # noqa: BLE001
                 continue
             if text:
+                if name == "meta.json":
+                    # English translations and video labels can outweigh a Thai title.
+                    text = re.sub(r"\([^)]*\)|\[[^]]*\]|【[^】]*】", " ", text).strip() or text
+                    if re.match(r"[ก-๛]{4,}", text):
+                        return "th"
                 break
+        return Engine._text_lang(text)
+
+    @staticmethod
+    def _text_lang(text: str, *, confident=False) -> str | None:
+        text = re.sub(r"\[[^\]]*\]", " ", text)
         letters = [c for c in text if c.isalpha()]
-        if not letters:
+        if not letters or (confident and len(letters) < 10):
             return None
         thai = sum("\u0e00" <= c <= "\u0e7f" for c in letters) / len(letters)
         if thai > 0.3:
@@ -557,6 +595,8 @@ class Engine:
         words = re.findall(r"[a-zäöüß]+", text.lower())
         de = sum(w in _DE_WORDS for w in words) + 2 * sum(c in "äöüß" for c in text.lower())
         en = sum(w in _EN_WORDS for w in words)
+        if confident and max(de, en) < 2:
+            return None
         return "de" if de > en else "en"
 
     def _tx_worker(self) -> None:
@@ -593,10 +633,43 @@ class Engine:
     def _tx_chunks(job: Transcribe) -> range:
         return range(int(job.pos // CHUNK_SEC), min(job.n_chunks, math.ceil((job.pos + TX_WIN) / CHUNK_SEC)))
 
+    @staticmethod
+    def _language_scores(audio: np.ndarray) -> dict[str, float]:
+        # Use the same model and acoustic features as mlx_whisper.transcribe.
+        import mlx.core as mx
+        from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_trim
+        from mlx_whisper.transcribe import ModelHolder
+
+        model = ModelHolder.get_model(WHISPER_MODEL, mx.float16)
+        if not model.is_multilingual:
+            return {"en": 1.0}
+        mel = log_mel_spectrogram(audio, n_mels=model.dims.n_mels, padding=N_SAMPLES)
+        _, scores = model.detect_language(pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16))
+        return scores
+
+    def _check_language(self, job: Transcribe, scores: dict[str, float]) -> bool:
+        """Return False when an intro was misleading and needs re-decoding."""
+        best = max(scores, key=scores.get)
+        job.language_votes.append(best)
+        if len(job.language_votes) == 1:
+            hint = job.lang or self._guess_lang(job.dir)
+            job.lang = hint if hint in scores and scores[best] - scores[hint] <= .12 else best
+        if job.language_votes.count(best) >= 2:
+            job.language_confirmed = True
+            if best != job.lang:
+                # Restart once, without mixing words decoded in different languages.
+                with self.cv:
+                    if self.tx.get(job.vid) is job:
+                        self.tx[job.vid] = Transcribe(job.vid, job.dir, job.n_chunks,
+                                                     lang=best, language_confirmed=True)
+                        self.cv.notify_all()
+                return False
+        elif len(job.language_votes) >= 3:
+            job.language_confirmed = True
+        return True
+
     def _tx_step(self, job: Transcribe) -> None:
         try:
-            if not job.pos and not job.lang:
-                job.lang = self._guess_lang(job.dir)
             job.state = "running"
             a = job.pos
             x = self._tx_audio(job)
@@ -607,6 +680,9 @@ class Engine:
             if len(x) and float(np.sqrt(np.mean(x ** 2))) > 0.004:
                 import mlx_whisper
 
+                if not job.language_confirmed:
+                    if not self._check_language(job, self._language_scores(x)):
+                        return
                 r = mlx_whisper.transcribe(x, path_or_hf_repo=WHISPER_MODEL, language=job.lang, word_timestamps=True,
                                            condition_on_previous_text=False, verbose=None)
                 job.lang = job.lang or r.get("language")
@@ -621,7 +697,7 @@ class Engine:
                         if lo <= st < hi and w["word"].strip():
                             new_words.append({"w": w["word"].strip(), "s": round(st, 2), "e": round(a + w["end"], 2)})
             with self.cv:
-                if job.state == "error":
+                if self.tx.get(job.vid) is not job or job.state == "error":
                     return
                 job.words.extend(new_words)
                 job.pos = b if final else a + TX_HOP
@@ -629,8 +705,13 @@ class Engine:
                 out = {"model": WHISPER_MODEL, "lang": job.lang, "words": job.words}
                 tmp = job.dir / "transcript.tmp.json"
                 tmp.write_text(json.dumps(out, ensure_ascii=False), "utf-8")
-                tmp.replace(job.dir / "transcript.json")
-                job.state = "done"
+                with self.cv:
+                    # A paste can supersede this job even during the final write.
+                    if self.tx.get(job.vid) is not job:
+                        tmp.unlink(missing_ok=True)
+                        return
+                    tmp.replace(job.dir / "transcript.json")
+                    job.state = "done"
             self.last_work = time.time()
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
