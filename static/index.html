@@ -464,6 +464,61 @@ body.big .nextcard{font-size:clamp(16px,1.6vw,28px);top:9%}
 .transport .next{width:38px;height:38px}
 @media (max-width:900px){.upnext{margin-left:0}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Panel dividers */
+aside,.stage,.vcol,.lyrics{position:relative}
+.divider{position:absolute;z-index:4;display:grid;place-items:center;touch-action:none;
+  user-select:none;-webkit-user-select:none;padding:0;border:0;background:transparent;color:var(--dim)}
+.divider::before{content:"";background:currentColor;border-radius:3px;opacity:.6}
+.divider:hover,.divider:focus-visible,.divider:active{color:var(--accent)}
+.divider.vertical{cursor:col-resize;right:-9px;top:0;height:100%;width:18px}
+.divider.vertical::before{width:4px;height:40px}
+.divider.horizontal{cursor:row-resize;bottom:0;left:0;width:100%;height:14px}
+.divider.horizontal::before{width:40px;height:4px}
+#videoSize{right:-18px}
+body.big .divider,#lyricsSize{display:none}
+@media (min-width:901px){
+  .app{grid-template-columns:clamp(280px,var(--side,360px),max(300px,100vw - 640px)) minmax(0,1fr)}
+  main{
+    --console-min:calc(224px + max(14px,env(safe-area-inset-bottom)));
+    grid-template-rows:clamp(190px,var(--stage,max(300px,100% - 390px)),100% - var(--console-min)) minmax(var(--console-min),1fr)
+  }
+  .stage,body.remote .stage{display:flex;container-type:size;padding-bottom:18px}
+  .vcol,body.remote .vcol{height:100%;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;
+    width:clamp(160px,var(--video,min(100cqw - 358px, 100cqh * 16 / 9)),100cqw - 298px)}
+  body.remote .vcol{width:clamp(160px,var(--video,54cqw),100cqw - 298px);align-items:start}
+  body:not(.remote):not(.big) .screen{max-width:calc(100cqh * 16 / 9);margin:auto}
+  /* Reserve space for the transport, then size each control to the remaining mixer height. */
+  .console{display:flex;flex-direction:column;min-width:0;min-height:0;padding-block:8px;container:console / size}
+  .nowsub{max-width:48%;overflow:hidden;text-overflow:ellipsis}
+  .status:empty{display:none}
+  .status{flex-wrap:nowrap;overflow:auto}
+  .nowinfo{margin-bottom:clamp(2px,6cqh - 11px,10px)}
+  .nowtitle{font-size:clamp(14px,5cqh,16px)}
+  .favbtn{width:clamp(21px,9cqh,26px);height:clamp(21px,9cqh,26px)}
+  .transport{gap:clamp(9px,4cqh,14px);margin-bottom:3px}
+  .transport .play{width:clamp(29px,14cqh,48px);height:clamp(29px,14cqh,48px)}
+  .transport .icon-btn{width:clamp(26px,12cqh,36px);height:clamp(26px,12cqh,36px)}
+  .upnext,.status{margin:0 0 2px clamp(38px,18cqh,62px);line-height:1.35;font-size:clamp(11px,4cqh,12.5px);min-height:0;max-height:1.35em}
+  .mix{flex:1;min-height:0;container:mixer / size}
+  .ch{gap:clamp(2px,3cqh - 1px,6px);padding:clamp(3px,5cqh - 3px,9px) 3px;min-width:clamp(56px,30cqh,76px)}
+  .ch .fwrap{flex:1 1 0;height:auto;min-height:0}
+  .ch input[type=range]{min-height:0}
+  .ch .name,.ch .val{font-size:clamp(10.5px,6cqh,12.5px);line-height:1.25}
+  .ch .ms button{width:clamp(22px,14cqh,32px);height:clamp(18px,14cqh,28px)}
+  .unity{height:clamp(18px,14cqh,28px);line-height:clamp(18px,14cqh,28px)}
+  .presets,.tune{gap:clamp(2px,3cqh - 1px,6px)}
+  .presets{grid-template-rows:auto repeat(4,minmax(0, clamp(21px,16cqh,36px)))}
+  .presets button,.tune .guide{padding:0 5px;line-height:1.2;font-size:clamp(11px,7cqh,13px)}
+  .presets b,.tune b{line-height:1.25;margin:0}
+  .tune .row button,.tune .guide{height:clamp(21px,14cqh,30px)}
+  .tune output{padding:0}
+  .lyrics,body.remote .lyrics{height:100%;min-height:0}
+}
+@media (max-width:900px){
+  #sideSize,#videoSize,#stageSize{display:none}
+  #lyricsSize{display:grid}
+  .lyrics,body.remote .lyrics{height:var(--lyrics,300px);padding-bottom:14px}
+}
 </style>
 </head>
 <body>
@@ -649,6 +704,45 @@ const MODE = ["#remote", "#player"].includes(location.hash) ? location.hash.slic
 const REMOTE = MODE === "remote";
 document.body.classList.toggle("remote", REMOTE);
 
+// Layout belongs to this screen. Drag, use arrow keys, or double-click to reset.
+function divider(selector, name, vertical, label, min, max){
+  const pane = document.querySelector(selector);
+  const grip = document.createElement("button");
+  grip.id = name + "Size";
+  grip.className = "divider " + (vertical ? "vertical" : "horizontal");
+  grip.title = label + " · " + (i18n.lang === "de" ? "Doppelklick zum Zurücksetzen" : "ดับเบิลคลิกเพื่อคืนขนาด");
+  grip.setAttribute("aria-label", grip.title);
+  pane.append(grip);
+  const key = MODE + ":" + name, prop = "--" + name;
+  const size = () => vertical ? pane.offsetWidth : pane.offsetHeight;
+  function resize(px){
+    const value = Math.max(min, Math.min(max(), px));
+    document.documentElement.style.setProperty(prop, value + "px");
+  }
+  const saved = store.get(key, null);
+  if (Number.isFinite(saved)) document.documentElement.style.setProperty(prop, saved + "px");
+  let start;
+  const point = e => vertical ? e.clientX : e.clientY;
+  grip.onpointerdown = e => {
+    if (e.button !== 0) return;
+    grip.setPointerCapture(e.pointerId);
+    start = size() - point(e);
+  };
+  grip.onpointermove = e => { if (grip.hasPointerCapture(e.pointerId)) resize(start + point(e)); };
+  grip.onlostpointercapture = () => store.set(key, size());
+  grip.ondblclick = () => { document.documentElement.style.removeProperty(prop); store.set(key, null); };
+  grip.onkeydown = e => {
+    const delta = vertical ? {ArrowLeft:-1, ArrowRight:1} : {ArrowUp:-1, ArrowDown:1};
+    if (!delta[e.key]) return;
+    e.preventDefault(); e.stopPropagation(); resize(size() + delta[e.key] * 16); store.set(key, size());
+  };
+}
+divider("aside", "side", true, i18n.lang === "de" ? "Songliste" : "รายการเพลง", 280, () => innerWidth - 640);
+divider(".vcol", "video", true, i18n.lang === "de" ? "Video und Liedtext" : "วิดีโอและเนื้อเพลง", 160, () => document.querySelector(".stage").clientWidth - 334);
+divider(".stage", "stage", false, i18n.lang === "de" ? "Mixer" : "มิกเซอร์", 190, () => document.querySelector("main").clientHeight - 238);
+divider(".lyrics", "lyrics", false, i18n.lang === "de" ? "Liedtext" : "เนื้อเพลง", 180, () => innerHeight);
+
+
 async function api(path, opts){
   const r = await fetch(path, opts);
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
@@ -823,7 +917,7 @@ function meterLoop(){
 
 /* ------------------------------------------------------------ คีย์ / ความเร็ว */
 const TUNE_KEY = 6, TUNE_RATE = [0.8, 1.2];
-let lastTuneSent = 0;
+let lastTuneSent = -Infinity;
 const keyText = (k) => k ? (k > 0 ? "+" : "−") + Math.abs(k) : "0";
 function setTune(t){
   const key = Math.max(-TUNE_KEY, Math.min(TUNE_KEY, Math.round(t.key ?? tune.key)));
@@ -1231,7 +1325,7 @@ async function chooseModel(id){
     const r = await api("/api/settings", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({model: id})});
     $("modelHint").textContent = "ใช้กับเพลงที่เปิดต่อจากนี้ เพลงที่แยกด้วยโมเดลอื่นจะแยกใหม่ตอนเปิด (ดึงเสียงจาก YouTube ใหม่ด้วย)";
     renderModel(r.model);
-    refreshLibrary();
+    libraryChanged();
   } catch (e) { $("modelHint").textContent = e.message; }
 }
 $("redoBtn").onclick = () => {
@@ -1492,7 +1586,11 @@ setInterval(() => video.sync(false), 600);
 const lyrics = {
   lines: [], offset: 0, loadedFor: null, idx: -1,
   act: null, actFps: 20, actFor: null, actTimer: null, base: null, conf: null, shift: 0, sync: null, syncState: null, syncTimer: null,
-  reset(){ this.lines = []; this.offset = 0; this.loadedFor = null; this.idx = -1;
+  reset(){
+    clearTimeout(nudgeOffset.t); nudgeOffset.t = null; clearTimeout(findTimer); lyrFindCtl?.abort();
+    lastNudge = -Infinity; this.lrc = null; this.finder = null;
+    $("lyricsBody").classList.remove("finding");
+    this.lines = []; this.offset = 0; this.loadedFor = null; this.idx = -1;
     this.act = null; this.actFor = null; this.base = null; this.conf = null; this.shift = 0; this.actComplete = false;
     this.sync = null; this.syncState = null; clearTimeout(this.syncTimer); clearTimeout(this.actTimer);
     $("lyricsBody").innerHTML = '<div class="lyrics-msg">กำลังหาเนื้อเพลง…</div>'; $("offsetLabel").textContent = ""; },
@@ -1515,18 +1613,19 @@ async function loadActivity(id){
     // จับจังหวะเมื่อแยกเสียงครบทั้งเพลงเท่านั้น: ทดสอบแล้วข้อมูลบางส่วนให้ผลผิดแบบมั่นใจได้
     // ระหว่างรอใช้ระยะเลื่อนที่จับได้ครั้งก่อน (lyrics.shift)
     lyrics.actComplete = !!r.complete;
-    if (r.complete) alignLyrics();
-    else lyrics.actTimer = setTimeout(() => loadActivity(id), 8000);
+    if (!r.complete) lyrics.actTimer = setTimeout(() => loadActivity(id), 8000);
+    else if (!REMOTE) alignLyrics();
   } catch {
     if (player.song?.id === id) lyrics.actTimer = setTimeout(() => loadActivity(id), 8000);
   }
 }
 // เวลาบรรทัดจาก AI ฟังเสียงร้อง (Whisper) ถ้ายังไม่เสร็จถามใหม่เป็นระยะ
 async function loadSync(id){
+  const lines = lyrics.lines;
   clearTimeout(lyrics.syncTimer);
   try {
     const r = await api(`/api/songs/${id}/lyrics/sync`);
-    if (player.song?.id !== id || !lyrics.lines.length) return;
+    if (lines !== lyrics.lines || !lines.length) return;
     lyrics.syncState = r;
     if (r.state === "done") {
       if (r.starts && r.starts.length === lyrics.lines.length) { lyrics.sync = r; lyrics.base = null; rebase(); lyrics.idx = -2; }
@@ -1535,7 +1634,7 @@ async function loadSync(id){
       lyrics.syncTimer = setTimeout(() => loadSync(id), r.state === "waiting" ? 10000 : 3000);
     }
     updateOffsetLabel(); pushStateSoon();
-  } catch { if (player.song?.id === id) lyrics.syncTimer = setTimeout(() => loadSync(id), 10000); }
+  } catch { if (lines === lyrics.lines) lyrics.syncTimer = setTimeout(() => loadSync(id), 10000); }
 }
 function actAt(f){ const v = lyrics.act?.[f]; return v == null ? 0 : v; }
 function actSum(a, b){ let s = 0; for (let f = Math.max(0, a); f < b; f++) s += actAt(f); return s; }
@@ -1640,7 +1739,8 @@ function lyricsShift(){
 // ยังจับจังหวะรอบนี้ไม่ได้ (เช่น เพิ่งเปิด ยังแยกเสียงไม่ถึง) ใช้ระยะเลื่อนที่จับได้ครั้งก่อนไปพลาง
 function lineTime(i){ const st = lineStarts(); return (st ? st[i] : lyrics.lines[i].t + (lyrics.shift ?? 0)) + lyrics.offset; }
 function saveOffset(){
-  if (!player.song) return;
+  clearTimeout(nudgeOffset.t); nudgeOffset.t = null;
+  if (REMOTE || !player.song) return;
   const id = player.song.id, body = {offset: lyrics.offset, shift: lyricsShift()};
   lyrics.shift = body.shift;
   api(`/api/songs/${id}/lyrics/offset`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}).catch(() => {});
@@ -1677,43 +1777,80 @@ function parseLRC(text){
   }
   return out.sort((a, b) => a.t - b.t).filter(l => l.text);
 }
+function setLrc(lrc){
+  lyrics.lrc = lrc;
+  lyrics.lines = parseLRC(lrc).map(l => ({...l, words: splitWords(l.text)}));
+}
 async function loadLyrics(q, id){
   const s = player.song; if (!s) return;
+  if (REMOTE) return remoteCmd("selectLyrics", {song: s.id, id});
+  if (lyrics.pending === s) return;
+  lyrics.pending = s;
   lyrics.loadedFor = s.id;
   try {
     const url = `/api/songs/${s.id}/lyrics` + (id != null ? `?id=${id}` : q ? `?q=${encodeURIComponent(q)}` : "");
     const r = await api(url);
-    if (player.song?.id !== s.id) return;
+    if (player.song !== s) return;
     lyrics.offset = r.offset || 0; lyrics.shift = r.shift ?? 0; lyrics.base = null; lyrics.conf = null;
-    lyrics.lines = (r.found ? parseLRC(r.lrc) : []).map(l => ({...l, words: splitWords(l.text)}));
+    clearTimeout(nudgeOffset.t); nudgeOffset.t = null; clearTimeout(lyrics.syncTimer); clearTimeout(findTimer); lyrFindCtl?.abort();
+    setLrc(r.found ? r.lrc : "");
+    lyrics.finder = null; lyrics.sync = null; lyrics.syncState = null;
     renderLyrics(r);
-    lyrics.sync = null; lyrics.syncState = null;
+    pushStateSoon();
     if (lyrics.lines.length) loadSync(s.id);
     if (lyrics.lines.length && lyrics.actFor !== s.id) loadActivity(s.id);
     else if (lyrics.actComplete) alignLyrics();
   } catch {
-    lyrics.loadedFor = null;
-    $("lyricsBody").innerHTML = '<div class="lyrics-msg">ยังโหลดเนื้อเพลงไม่ได้ จะลองใหม่อีกครั้ง</div>';
-  }
+    if (player.song !== s) return;
+    if (lyrics.finder) {
+      lyrics.finder.error = "ยังโหลดเนื้อเพลงไม่ได้ จะลองใหม่อีกครั้ง";
+      renderCandidates(lyrics.finder); pushStateSoon(); return;
+    }
+    lyrics.pending = null;
+    openFinder();
+  } finally { if (lyrics.pending === s) lyrics.pending = null; }
 }
 // รายการเนื้อเพลงที่น่าจะใช่ (LRCLIB) เรียงตามความยาวที่ใกล้กับเพลงนี้ คลิกเพื่อใช้
-let lyrFindCtl = null;
-async function findLyrics(q, first){
-  const s = player.song, box = $("lyrCands"); if (!s || !box) return;
-  lyrFindCtl?.abort(); lyrFindCtl = new AbortController();
-  box.innerHTML = '<div class="lyr-note">กำลังค้นหา…</div>';
+let lyrFindCtl = null, findTimer;
+function openFinder(){
+  if (!player.song || lyrics.pending === player.song) return;
+  if (REMOTE) return remoteCmd("openFinder", {song: player.song.id});
+  if (nudgeOffset.t) saveOffset();
+  clearTimeout(lyrics.syncTimer); clearTimeout(findTimer);
+  lyrics.loadedFor = player.song.id;
+  lyrics.lines = []; lyrics.lrc = ""; lyrics.sync = lyrics.base = lyrics.syncState = null;
+  renderLyrics({});
+}
+async function findLyrics(q, first = false){
+  const s = player.song;
+  if (!s || !$("lyrCands")) return;
+  if (REMOTE) return remoteCmd("findLyrics", {song: s.id, q});
+  lyrFindCtl?.abort();
+  const ctl = lyrFindCtl = new AbortController();
+  const finder = lyrics.finder = {q, missing: first && lyrics.finder?.missing};
+  renderCandidates(finder); pushStateSoon();
   try {
-    const r = await api(`/api/songs/${s.id}/lyrics/candidates` + (q ? `?q=${encodeURIComponent(q)}` : ""), {signal: lyrFindCtl.signal});
-    if (player.song?.id !== s.id || !$("lyrCands")) return;
-    if (first && !$("lyrQ").value) $("lyrQ").value = r.query;
-    if (!r.items.length) { box.innerHTML = '<div class="lyr-note">ไม่เจอเนื้อเพลงที่มีเวลากำกับ ลองพิมพ์ชื่อเพลงอย่างเดียว หรือสะกดแบบอื่น</div>'; return; }
-    const diff = (d) => { if (!r.duration || !d) return ""; const x = Math.round(d - r.duration);
-      return Math.abs(x) <= 3 ? '<span class="ok">ยาวเท่าเพลงนี้</span>' : `<span>${x > 0 ? "ยาวกว่า" : "สั้นกว่า"} ${fmt(Math.abs(x))}</span>`; };
-    box.innerHTML = r.items.map(it => `<button class="lyr-cand" role="listitem" data-id="${it.id}">
-        <b>${esc(it.track)}</b><span class="d">${fmt(it.duration)}</span>
-        <span class="a">${esc(it.artist)}${it.first ? ` · “${esc(it.first)}”` : ""}</span>${diff(it.duration)}</button>`).join("");
-    box.querySelectorAll(".lyr-cand").forEach(b => b.onclick = () => loadLyrics(null, +b.dataset.id));
-  } catch (e) { if (e.name !== "AbortError" && $("lyrCands")) box.innerHTML = `<div class="lyr-note">${esc(e.message)}</div>`; }
+    const r = await api(`/api/songs/${s.id}/lyrics/candidates` + (q ? `?q=${encodeURIComponent(q)}` : ""), {signal: ctl.signal});
+    if (ctl.signal.aborted || finder !== lyrics.finder) return;
+    if (first && !$("lyrQ").value) $("lyrQ").value = finder.q = r.query;
+    finder.result = r;
+  } catch (e) {
+    if (ctl.signal.aborted || finder !== lyrics.finder) return;
+    finder.error = e.message;
+  }
+  renderCandidates(finder); pushStateSoon();
+}
+function renderCandidates({result: r, error}){
+  const box = $("lyrCands");
+  if (!r) { box.innerHTML = `<div class="lyr-note">${esc(error || "กำลังค้นหา…")}</div>`; return; }
+  if (!r.items.length) { box.innerHTML = '<div class="lyr-note">ไม่เจอเนื้อเพลงที่มีเวลากำกับ ลองพิมพ์ชื่อเพลงอย่างเดียว หรือสะกดแบบอื่น</div>'; return; }
+  const diff = (d) => { if (!r.duration || !d) return ""; const x = Math.round(d - r.duration);
+    return Math.abs(x) <= 3 ? '<span class="ok">ยาวเท่าเพลงนี้</span>' : `<span>${x > 0 ? "ยาวกว่า" : "สั้นกว่า"} ${fmt(Math.abs(x))}</span>`; };
+  box.innerHTML = r.items.map(it => `<button class="lyr-cand" role="listitem" data-id="${esc(it.id)}">
+      <b>${esc(it.track)}</b><span class="d">${fmt(it.duration)}</span>
+      <span class="a">${esc(it.artist)}${it.first ? ` · “${esc(it.first)}”` : ""}</span>${diff(it.duration)}</button>`).join("");
+  box.querySelectorAll(".lyr-cand").forEach(b => b.onclick = () => loadLyrics(null, +b.dataset.id));
+  if (error) box.prepend(document.createTextNode(error));
 }
 function renderLyrics(r){
   const body = $("lyricsBody");
@@ -1725,11 +1862,10 @@ function renderLyrics(r){
       <form id="lyrForm"><input id="lyrQ" type="search" autocomplete="off" placeholder="เช่น Bodyslam ความเชื่อ" aria-label="ค้นหาเนื้อเพลง"><button class="btn">ค้นหา</button></form>
       <div class="lyr-cands" id="lyrCands" role="list"><div class="lyr-note">กำลังหาเนื้อเพลงที่น่าจะใช่…</div></div></div>`;
     const input = $("lyrQ");
-    let t = null;
-    input.oninput = () => { clearTimeout(t); t = setTimeout(() => findLyrics(input.value.trim()), 500); };
-    $("lyrForm").onsubmit = (e) => { e.preventDefault(); clearTimeout(t); findLyrics(input.value.trim()); };
+    input.oninput = () => { clearTimeout(findTimer); findTimer = setTimeout(() => findLyrics(input.value.trim()), 500); };
+    $("lyrForm").onsubmit = (e) => { e.preventDefault(); clearTimeout(findTimer); findLyrics(input.value.trim()); };
     $("offsetLabel").textContent = "";
-    findLyrics("", true);
+    if (!REMOTE) { lyrics.finder = {missing: r?.found === false}; findLyrics("", true); }
     return;
   }
   body.innerHTML = `<div class="lyrics-track" id="lyrTrack">${lyrics.lines.map((l, i) => `<div class="lyric" data-i="${i}">${esc(l.text)}</div>`).join("")}</div>`;
@@ -1802,7 +1938,8 @@ function nudgeOffset(d){
   lyrics.offset = Math.max(-60, Math.min(60, Math.round((lyrics.offset + d) * 10) / 10));
   updateOffsetLabel(); lyrics.idx = -2;
   lastNudge = performance.now();
-  if (REMOTE) remoteCmd("lyrics", {offset: lyrics.offset}); else pushStateSoon();
+  if (REMOTE) return remoteCmd("lyrics", {song: player.song.id, offset: lyrics.offset});
+  pushStateSoon();
   clearTimeout(nudgeOffset.t);
   nudgeOffset.t = setTimeout(saveOffset, 500);
 }
@@ -1816,12 +1953,13 @@ $("lyricsBody").addEventListener("click", (e) => {
 $("wipeBtn").onclick = () => {
   const keys = Object.keys(WIPES);
   wipePref = keys[(keys.indexOf(wipePref) + 1) % keys.length];
-  store.set("wipe", wipePref);
+  if (REMOTE) remoteCmd("wipe", {mode: wipePref});
+  else { store.set("wipe", wipePref); pushStateSoon(); }
   lyrics.idx = -2; updateOffsetLabel();
 };
 $("offMinus").onclick = () => nudgeOffset(-0.5);
 $("offPlus").onclick = () => nudgeOffset(+0.5);
-$("lyricsFind").onclick = () => { if (player.song) { lyrics.lines = []; renderLyrics({}); } };
+$("lyricsFind").onclick = openFinder;
 
 /* ------------------------------------------------------------ search & library */
 function itemHTML(it, lib){
@@ -1849,25 +1987,41 @@ function bindItems(root, items){
     const del = el.querySelector(".del");
     if (del) del.onclick = async () => {
       if (!del.classList.contains("confirm")) { del.classList.add("confirm"); del.textContent = "กดอีกครั้งเพื่อลบ"; setTimeout(() => { del.classList.remove("confirm"); del.textContent = "ลบ"; }, 3000); return; }
-      try { await api(`/api/songs/${items[k].id}`, {method: "DELETE"}); refreshLibrary(); } catch (e) { del.textContent = e.message; }
+      try { await api(`/api/songs/${items[k].id}`, {method: "DELETE"}); libraryChanged(); } catch (e) { del.textContent = e.message; }
     };
   });
 }
-$("searchForm").onsubmit = async (e) => {
-  e.preventDefault();
-  hideSuggest();
-  const q = $("q").value.trim(); if (!q) return;
-  showTab("search");
-  const R = $("results");
-  R.innerHTML = '<div class="empty">กำลังค้นหา…</div>';
-  try {
-    const items = await api(`/api/search?q=${encodeURIComponent(q)}`);
-    if (!items.length) { R.innerHTML = '<div class="empty">ไม่พบเพลง ลองคำค้นอื่น</div>'; return; }
-    R.innerHTML = items.map(it => itemHTML(it, false)).join("");
-    bindItems(R, items); markQueued();
-    if (REMOTE && matchMedia("(max-width: 900px)").matches) $("tabSearch").scrollIntoView({behavior: "smooth"});
-  } catch (err) { R.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+let search = null, activeTab = "search", libraryVersion = 0;
+$("searchForm").onsubmit = e => {
+  e.preventDefault(); hideSuggest();
+  const q = $("q").value.trim();
+  if (q) runSearch(q);
 };
+async function runSearch(q){
+  if (REMOTE && hub.presence?.has_main) return remoteCmd("search", {q});
+  hideSuggest(); $("q").value = q;
+  const request = search = {q};
+  showTab("search", REMOTE); renderSearch(request);
+  if (!q) return;
+  try { request.items = await api(`/api/search?q=${encodeURIComponent(q)}`); }
+  catch (err) { request.error = err.message; }
+  if (request === search) { renderSearch(request); pushStateSoon(); }
+}
+function renderSearch({items, error, q}){
+  const R = $("results");
+  if (!items?.length) {
+    const msg = error || (!q ? "พิมพ์ชื่อเพลงหรือศิลปินด้านบน แล้วกดเลือกเพลงเพื่อเริ่มร้อง" : items ? "ไม่พบเพลง ลองคำค้นอื่น" : "กำลังค้นหา…");
+    R.innerHTML = `<div class="empty">${esc(msg)}</div>`; return;
+  }
+  R.innerHTML = items.map(it => itemHTML(it, false)).join("");
+  bindItems(R, items); markQueued();
+  if (REMOTE && matchMedia("(max-width: 900px)").matches) $("tabSearch").scrollIntoView({behavior: "smooth"});
+}
+function libraryChanged(){
+  refreshLibrary();
+  if (REMOTE && hub.presence?.has_main) remoteCmd("libraryChanged");
+  else { libraryVersion++; pushStateSoon(); }
+}
 let libHintSticky = false;
 // คลังเพลง: ทั้งหมด (เปิดล่าสุดก่อน) / เพลงโปรด / ร้องบ่อย / ร้องล่าสุด
 let libView = store.get("libView", "all"), favs = new Set();
@@ -1890,7 +2044,7 @@ function ago(ts){
 function renderLibView(){ $("libView").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === libView)); }
 $("libView").onclick = (e) => {
   const b = e.target.closest("button[data-v]"); if (!b) return;
-  libView = b.dataset.v; store.set("libView", libView); renderLibView(); refreshLibrary();
+  libView = b.dataset.v; store.set("libView", libView); renderLibView(); showTab("lib");
 };
 renderLibView();
 function renderFavBtn(){
@@ -1901,7 +2055,7 @@ async function setFav(id, on){
   try { await api(`/api/songs/${id}/fav`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({on})}); }
   catch (e) { toast(e.message); return; }
   if (on) favs.add(id); else favs.delete(id);
-  renderFavBtn(); refreshLibrary();
+  renderFavBtn(); libraryChanged();
   toast(on ? "เพิ่มในเพลงโปรดแล้ว (เพลงโปรดจะไม่ถูกลบออกจากคลังอัตโนมัติ)" : "เอาออกจากเพลงโปรดแล้ว");
 }
 $("favBtn").onclick = () => { const cur = nowPlaying(); if (cur) setFav(cur.id, !favs.has(cur.id)); };
@@ -1935,9 +2089,14 @@ $("libLimit").onchange = async (e) => {
       ? `ลบเพลงที่ไม่ได้เปิดนานที่สุดออก ${r.removed.length} เพลง ให้อยู่ในเพดาน`
       : (max_gb ? "เกินเพดานแล้วจะลบเพลงที่ไม่ได้เปิดนานที่สุดเอง เปิดใหม่ได้เสมอ (รอแยกเสียงใหม่ ~6 วิ)" : "ไม่จำกัดขนาด คลังจะโตขึ้นเรื่อย ๆ ลบเองได้ที่ปุ่ม \"ลบ\"");
   } catch (err) { $("libHint").textContent = err.message; }
-  refreshLibrary();
+  libraryChanged();
 };
-function showTab(t){
+function showTab(t, received = false){
+  activeTab = t;
+  if (!received) {
+    if (REMOTE && hub.presence?.has_main) remoteCmd("tab", {tab: t, filter: libView});
+    else pushStateSoon();
+  }
   const tabs = {search: ["tabSearch", "results"], lib: ["tabLib", "library"], queue: ["tabQueue", "queueList"]};
   for (const [k, [b, l]] of Object.entries(tabs)) { $(b).setAttribute("aria-selected", k === t); $(l).hidden = k !== t; }
   $("libFoot").hidden = t !== "lib";
@@ -2203,7 +2362,7 @@ $("q").addEventListener("mousedown", (e) => {
   e.preventDefault(); $("q").focus(); $("q").select();
 });
 $("q").addEventListener("focus", () => $("q").select());
-$("qClear").onclick = () => { $("q").value = ""; hideSuggest(); $("q").focus(); };
+$("qClear").onclick = () => { $("q").value = ""; hideSuggest(); runSearch(""); $("q").focus(); };
 $("q").addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== $("q")) hideSuggest(); }, 120));
 
 /* ------------------------------------------------------------ theme */
@@ -2250,7 +2409,7 @@ function flash(text){
   notice.t = setTimeout(() => { notice.text = ""; renderStatus(); }, 3500);
   renderStatus();
 }
-let lastMixSent = 0, lastNudge = 0, mixTimer = null, pushTimer = null;
+let lastMixSent = -Infinity, lastNudge = -Infinity, mixTimer = null, pushTimer = null;
 
 const hub = {
   ws: null, presence: null, retry: 0, state: null, at: 0,
@@ -2283,6 +2442,48 @@ function sendMix(){
   mixTimer = setTimeout(() => { mixTimer = null; lastMixSent = performance.now(); remoteCmd("mix", {mix}); }, 60);
 }
 
+// Send large search results and timed lyrics only on change. A presence
+// event (including reconnect or main-player promotion) forces a full snapshot.
+let lastView = "";
+function sharedView(){
+  const view = {songId: player.song?.id, search, activeTab, libView, libraryVersion, wipePref,
+    lrc: lyrics.lrc, finder: lyrics.finder, shift: lyrics.shift, base: lyrics.base,
+    sync: lyrics.sync, syncState: lyrics.sync ? null : lyrics.syncState, conf: lyrics.conf};
+  if (!hub.presence?.remotes) return;
+  const key = JSON.stringify(view);
+  if (key === lastView) return;
+  lastView = key;
+  return view;
+}
+function applyView(v){
+  if (!v) return;
+  if (JSON.stringify(search) !== JSON.stringify(v.search)) {
+    if (search?.q !== v.search?.q) { hideSuggest(); $("q").value = v.search?.q || ""; }
+    search = v.search;
+    renderSearch(search || {});
+  }
+  if (activeTab !== v.activeTab || libView !== v.libView) {
+    libView = v.libView; renderLibView(); showTab(v.activeTab, true);
+  }
+  if (libraryVersion !== v.libraryVersion) { libraryVersion = v.libraryVersion; refreshLibrary(); }
+  wipePref = v.wipePref;
+  if (!player.song || v.lrc == null) return;
+  const changed = lyrics.lrc !== v.lrc || !!lyrics.finder !== !!v.finder;
+  const oldQuery = lyrics.finder?.q;
+  Object.assign(lyrics, {finder: v.finder, shift: v.shift, base: v.base, conf: v.conf,
+    sync: v.sync, syncState: v.syncState || v.sync, idx: -2});
+  if (changed) {
+    clearTimeout(findTimer); lastNudge = -Infinity;
+    setLrc(v.lrc);
+    renderLyrics({found: !v.finder?.missing});
+    if (lyrics.lines.length && lyrics.actFor !== player.song.id) loadActivity(player.song.id);
+  }
+  if (v.finder) {
+    if (changed || (oldQuery !== v.finder.q && document.activeElement !== $("lyrQ"))) $("lyrQ").value = v.finder.q;
+    renderCandidates(v.finder);
+  }
+  updateOffsetLabel();
+}
 function playerState(){
   const s = player.song, m = player.meta || {};
   const status = lastStatus ? {...lastStatus} : null;
@@ -2290,7 +2491,7 @@ function playerState(){
   return {
     song: s ? {id: s.id, title: m.title || "", channel: m.channel || "", duration: s.duration, singer: m.singer || "",
                thumbnail: m.thumbnail || `https://i.ytimg.com/vi/${s.id}/mqdefault.jpg`} : null,
-    playing: player.playing, waiting: player.waiting, autoplay, pos: s ? player.pos() : 0,
+    playing: player.playing, waiting: player.waiting, autoplay, pos: s ? player.heard() : 0, view: sharedView(),
     n_chunks: s?.n_chunks || 0, ready: s ? [...s.ready] : [], stage: s?.stage || null,
     mix, status, lyricsOffset: lyrics.offset, tune: {key: tune.key, rate: tune.rate}, rate: player.playing ? tune.rate : 1,
     guide: {on: guide.on, active: guide.active}, queue: queue.items, random: queue.random, randomSrc: queue.src, randomNext: queue.randomNext,
@@ -2301,10 +2502,13 @@ function pushStateSoon(){
   if (REMOTE || pushTimer) return;
   pushTimer = setTimeout(() => { pushTimer = null; hub.send({type: "state", state: playerState()}); }, 50);
 }
-setInterval(() => { if (!REMOTE && player.song) pushStateSoon(); }, 1000);
+setInterval(() => { if (!REMOTE && (player.song || hub.presence?.remotes)) pushStateSoon(); }, 1000);
 
 function onHubMessage(m){
-  if (m.type === "presence") { hub.presence = m; renderLink(); }
+  if (m.type === "presence") {
+    hub.presence = m; renderLink();
+    if (m.is_main) { lastView = ""; pushStateSoon(); }
+  }
   else if (m.type === "state" && REMOTE) applyRemoteState(m.state);
   else if (m.type === "cmd" && !REMOTE) handleCmd(m.cmd, m.args || {});
   else if (m.type === "error") flash(m.message);
@@ -2332,7 +2536,24 @@ function handleCmd(cmd, a){
     setTune({key: num(a.key, -TUNE_KEY, TUNE_KEY, tune.key), rate: num(a.rate, TUNE_RATE[0], TUNE_RATE[1], tune.rate)});
   } else if (cmd === "guide") {
     setGuide(!!a.on);
-  } else if (cmd === "lyrics") {
+  } else if (cmd === "search" && typeof a.q === "string") {
+    runSearch(a.q.slice(0, 2048));
+  } else if (cmd === "tab" && ["search", "lib", "queue"].includes(a.tab)) {
+    if (a.tab === "lib" && Object.hasOwn(LIB_EMPTY, a.filter)) { libView = a.filter; renderLibView(); }
+    showTab(a.tab);
+  } else if (cmd === "libraryChanged") {
+    libraryChanged();
+  } else if (cmd === "wipe" && Object.hasOwn(WIPES, a.mode)) {
+    wipePref = a.mode; store.set("wipe", wipePref); lyrics.idx = -2; updateOffsetLabel();
+  } else if (player.song && a.song === player.song.id) {
+    if (cmd === "openFinder") openFinder();
+    if (cmd === "findLyrics" && typeof a.q === "string") {
+      clearTimeout(findTimer); if ($("lyrQ")) $("lyrQ").value = a.q.slice(0, 512);
+      findLyrics(a.q.slice(0, 512));
+    }
+    if (cmd === "selectLyrics" && Number.isSafeInteger(a.id) && lyrics.finder?.result?.items.some(it => +it.id === a.id)) loadLyrics(null, a.id);
+    if (cmd !== "lyrics" || !lyrics.lines.length) return;
+    clearTimeout(nudgeOffset.t); nudgeOffset.t = setTimeout(saveOffset, 500);
     lyrics.offset = num(a.offset, -60, 60, 0); updateOffsetLabel(); lyrics.idx = -2;
   }
   pushStateSoon();
@@ -2343,7 +2564,17 @@ function applyRemoteState(st){
   hub.state = st; hub.at = performance.now();
   queue.items = Array.isArray(st?.queue) ? st.queue : [];
   queue.random = !!st?.random; queue.src = RAND_SRC[st?.randomSrc] ? st.randomSrc : "mix"; queue.randomNext = st?.randomNext || null; renderQueue();
+  if (st) {
+    // ระหว่างที่ผู้ใช้กำลังเลื่อน slider บนรีโมต ไม่เอาค่าจากจอหลักมาทับ
+    if (st.mix && performance.now() - lastMixSent > 1200) {
+      Object.assign(mix.levels, st.mix.levels); mix.mute = {...st.mix.mute}; mix.solo = {...st.mix.solo}; mix.master = st.mix.master;
+      syncFaders(); applyMix(true, {send: false});
+    }
+    if (st.tune && performance.now() - lastTuneSent > 1200) { tune.key = st.tune.key; tune.rate = st.tune.rate; }
+    renderTune();
+  }
   if (!st || !st.song) {
+    applyView(st?.view);
     player.song = null; player.playing = player.waiting = false; autoplay = false; lastStatus = null;
     $("nowTitle").textContent = ""; $("nowSub").textContent = "";
     $("cover").hidden = false;
@@ -2360,19 +2591,13 @@ function applyRemoteState(st){
     $("cover").innerHTML = `<img src="${esc(st.song.thumbnail)}" alt=""><span></span>`;
     setArt(st.song.thumbnail);
     document.querySelectorAll(".item").forEach(el => el.classList.toggle("current", el.dataset.id === st.song.id));
-    lyrics.reset(); loadLyrics();
+    lyrics.reset();
   }
   Object.assign(player.song, {duration: st.song.duration || player.song.duration, n_chunks: st.n_chunks,
                               stage: st.stage, ready: new Set(st.ready)});
   player.playing = st.playing; player.waiting = st.waiting; autoplay = st.autoplay;
   lastStatus = st.status;
-  // ระหว่างที่ผู้ใช้กำลังเลื่อน slider บนรีโมต ไม่เอาค่าจากจอหลักมาทับ
-  if (st.mix && performance.now() - lastMixSent > 1200) {
-    Object.assign(mix.levels, st.mix.levels); mix.mute = {...st.mix.mute}; mix.solo = {...st.mix.solo}; mix.master = st.mix.master;
-    syncFaders(); applyMix(true, {send: false});
-  }
-  if (st.tune && performance.now() - lastTuneSent > 1200) { tune.key = st.tune.key; tune.rate = st.tune.rate; }
-  renderTune();
+  applyView(st.view);
   if (typeof st.lyricsOffset === "number" && performance.now() - lastNudge > 1500 && st.lyricsOffset !== lyrics.offset) {
     lyrics.offset = st.lyricsOffset; updateOffsetLabel(); lyrics.idx = -2;
   }
