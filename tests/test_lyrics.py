@@ -58,6 +58,88 @@ class TestLyrics(TestCase):
             with self.assertRaises(ValueError):
                 search.fetch("sz:../12")
 
+    def test_lipta_english_artist_and_misspelled_thai_video_title(self):
+        app.write_meta(self.path, {"title": "MV ปฎิเสธอย่างไร - Lipta", "artist": "", "track": ""})
+        row = {"id": "sz:5186", "trackName": "ปฏิเสธอย่างไร", "artistName": "ลิปตา"}
+        other = dict(row, id="sz:33010", trackName="ปฏิเสธไม่ไหว")
+        self.sz.side_effect = lambda artist, bucket: [other, row] if artist == "ลิปตา" else []
+        for query in (None, "ปฎิเสธอย่างไร Lipta", "ปฏิเสธอย่างไร"):
+            items = app.lyrics_candidates(self.vid, query)["items"]
+            self.assertEqual([item["id"] for item in items[:1]], ["sz:5186"])
+        with patch.object(search, "fetch", return_value=dict(row, plainLyrics="sample")) as fetch:
+            self.assertEqual(app.lyrics(self.vid)["id"], "sz:5186")
+            fetch.assert_called_once_with("sz:5186")
+
+    def test_normalize_thai_queries_without_rewriting_metadata(self):
+        title = "【Official MV】Lipta-ขออนุญา\u200bติรัก feat. Ref PURPEECH"
+        app.write_meta(self.path, {"title": title})
+        row = dict(ROW, trackName="ขออนุญาตรัก", artistName="Lipta")
+        self.lr.side_effect = lambda term, bucket: [row] if term == "ขออนุญาตรัก" else []
+        self.assertEqual(app.lyrics_candidates(self.vid)["query"], "Lipta ขออนุญาตรัก")
+        self.assertTrue(app.lyrics(self.vid)["found"])
+        self.assertEqual(json.loads((self.path / "meta.json").read_text())["title"], title)
+        self.assertEqual(search.parts({"title": "tinn - เศษ l Remain Feat. Earth Patravee [Acoustic Session]"})[:2],
+                         ["tinn", "เศษ"])
+        self.assertEqual(search.parts({"title": "Jay-Z - Song"}), ["Jay-Z", "Song"])
+
+    def test_manual_typo_search_tries_corrected_and_original_spellings(self):
+        self.lr.side_effect = lambda term, bucket: [ROW] if term == "ปฏิเสธอย่างไร" else []
+        result = app.lyrics_candidates(self.vid, "ปฎิเสธอย่างไร")
+        self.assertTrue(result["items"])
+        self.assertEqual({call.args[0] for call in self.lr.call_args_list}, {"ปฏิเสธอย่างไร", "ปฎิเสธอย่างไร"})
+        self.assertEqual(result["query"], "ปฎิเสธอย่างไร")
+
+    def test_selected_lyrics_teach_other_songs_in_the_same_library(self):
+        app.write_meta(self.path, {"title": "รอยยิ้ม - Scrubb (Official MV)"})
+        first = dict(ROW, id="sz:9774", trackName="รอยยิ้ม", artistName="สครับ")
+        with patch.object(search, "fetch", return_value=first):
+            app.lyrics(self.vid, id="sz:9774")
+        second = dict(ROW, id="sz:5525", trackName="เพลงของเรา", artistName="สครับ")
+        self.sz.side_effect = lambda artist, bucket: [second] if artist == "สครับ" else []
+        other = "other123456"
+        folder = self.path.parent / other
+        folder.mkdir()
+        app.write_meta(folder, {"title": "SCRUBB - เพลงของเรา"})
+        self.assertEqual([i["id"] for i in app.lyrics_candidates(other)["items"]], ["sz:5525"])
+        self.assertEqual(app.lyrics(other).get("id"), "sz:5525")
+        self.assertNotIn("scrubb", search.ALIASES)
+        learned = self.path.parent / "artist-aliases.json"
+        self.assertEqual(json.loads(learned.read_text()), {"scrubb": "สครับ"})
+        learned.unlink()
+        self.assertFalse(app.lyrics_candidates(other)["items"])
+
+    def test_learn_reverse_alias_and_keep_first_mapping(self):
+        app.write_meta(self.path, {"title": "เพลงของเรา", "artist": "สครับ", "track": "เพลงของเรา"})
+        row = dict(ROW, trackName="เพลงของเรา", artistName="Scrubb")
+        with patch.object(search, "fetch", return_value=row):
+            app.lyrics(self.vid, id="1")
+            app.write_meta(self.path, {"title": "เพลงของเรา - นักร้องอื่น"})
+            app.lyrics(self.vid, id="1")
+        self.sz.side_effect = lambda artist, bucket: [dict(row, id="sz:5525", artistName=artist)] if artist == "สครับ" else []
+        self.assertEqual(len(app.lyrics_candidates(self.vid, "Scrubb")["items"]), 1)
+
+    def test_no_learning_from_guesses_covers_or_unrelated_selections(self):
+        row = dict(ROW, id="sz:9774", trackName="รอยยิ้ม", artistName="สครับ")
+        app.write_meta(self.path, {"title": "รอยยิ้ม - Scrubb"})
+        self.lr.return_value = [row]
+        app.lyrics(self.vid, q="รอยยิ้ม")
+        with patch.object(search, "fetch", return_value=row):
+            for title in ("เพลงอื่น - Scrubb", "รอยยิ้ม - Cover by Someone", "รอยยิ้ม - Lipta", "รอยยิ้ม"):
+                app.write_meta(self.path, {"title": title})
+                app.lyrics(self.vid, id="sz:9774")
+        self.assertFalse((self.path.parent / "artist-aliases.json").exists())
+
+    def test_broken_dictionary_does_not_block_lyrics_or_get_overwritten(self):
+        path = self.path.parent / "artist-aliases.json"
+        path.write_text("{broken")
+        app.write_meta(self.path, {"title": "รอยยิ้ม - Scrubb"})
+        row = dict(ROW, trackName="รอยยิ้ม", artistName="สครับ")
+        self.lr.return_value = [row]
+        self.assertTrue(app.lyrics_candidates(self.vid)["items"])
+        with patch.object(search, "fetch", return_value=row):
+            self.assertTrue(app.lyrics(self.vid, id="1")["found"])
+        self.assertEqual(path.read_text(), "{broken")
+
     def test_plain_uses_actual_vocal_anchors(self):
         self.lr.return_value = [ROW]
         self.assertTrue(app.lyrics(self.vid)["plain"])

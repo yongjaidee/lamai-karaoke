@@ -977,13 +977,38 @@ def save_lyrics(cache: Path, data: dict):
     tmp.replace(cache)
 
 
+def learned_aliases() -> dict[str, str] | None:
+    try:
+        data = json.loads((LIBRARY / "artist-aliases.json").read_text("utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None  # Ignore a damaged dictionary without replacing it.
+    if isinstance(data, dict) and all(isinstance(v, str) and 1 < len(v) <= 60 for v in data.values()):
+        return data
+    return None
+
+
+def remember_artist(meta, row):
+    alias = lookup.selected_alias(meta, row)
+    if not alias:
+        return
+    key, name = alias
+    with user_lock:
+        data = learned_aliases()
+        if data is not None and key not in data:
+            data[key] = name
+            with contextlib.suppress(OSError):  # Optional learning must not break a successful selection.
+                save_lyrics(LIBRARY / "artist-aliases.json", data)
+
+
 @app.get("/api/songs/{vid}/lyrics/candidates")
 def lyrics_candidates(vid: str, q: str | None = None):
     d = LIBRARY / check_vid(vid)
     meta = read_meta(d)
     if not meta:
         raise HTTPException(404)
-    ranked, errors = lookup.search(meta, q or "", transcript(d))
+    ranked, errors = lookup.search(meta, q or "", transcript(d), learned=learned_aliases())
     rows = [r for r, _ in ranked]
     selected = rows[:10]
     # Reserve one slot for the second catalog even when there are many releases.
@@ -1068,7 +1093,7 @@ def lyrics(vid: str, q: str | None = None, id: str | None = None):
         except lookup.PROVIDER_ERRORS as exc:
             raise HTTPException(502, "โหลดเนื้อเพลงไม่สำเร็จ") from exc
     else:
-        ranked, errors = lookup.search(meta, q or "", words)
+        ranked, errors = lookup.search(meta, q or "", words, learned=learned_aliases())
         best = None
         for row, confident in ranked:
             if not confident and not q:
@@ -1094,6 +1119,8 @@ def lyrics(vid: str, q: str | None = None, id: str | None = None):
         if latest != old and (latest.get("lrc") or latest.get("plain")):
             return latest
     save_lyrics(cache, result)
+    if id is not None:
+        remember_artist(meta, best)
     return result
 
 
