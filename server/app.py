@@ -23,17 +23,19 @@ from typing import Literal
 from ipaddress import ip_address, ip_network
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import lyric_search as lookup
+from .pairing import COOKIE, REMEMBER, Pairing
 from .engine import CHUNK_SEC, PROFILES, SR, STEMS, Engine, Song, pipeline_of, profile_of
 
 ROOT = Path(__file__).resolve().parent.parent
 LIBRARY = ROOT / "library"
 STATIC = ROOT / "static"
 LIBRARY.mkdir(exist_ok=True)
+pairs = Pairing(LIBRARY / 'paired-devices.json')
 FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
 app = FastAPI(title="Lamai Karaoke")
@@ -43,43 +45,14 @@ except Exception:  # noqa: BLE001
     _saved_model = None
 engine = Engine(_saved_model)
 
-# เปิดรับทุก interface (เพื่อใช้จากมือถือผ่าน Tailscale) แต่ตอบเฉพาะ:
-#   - เครื่องนี้เอง (loopback)
-#   - การเชื่อมต่อที่เข้ามาทาง IP Tailscale ของเครื่องนี้ จากอุปกรณ์ที่มี IP ใน tailnet
-#     (เช็กทั้งสองฝั่ง: ช่วง 100.64.0.0/10 อย่างเดียวไม่พอ เพราะ Wi-Fi โรงแรม/ผู้ให้บริการบางที่ก็แจก IP ช่วงนี้)
-#   - Wi-Fi บ้าน ถ้าเลือกรีโมตแบบ Wi-Fi ในหน้า QR (หรือตั้ง KARAOKE_ALLOW_LAN=1 ให้เปิดตลอด)
+# เครื่องนี้เท่านั้น ยกเว้นเมื่อเปิดให้จับคู่ผ่าน Wi-Fi บ้าน
 LOOPBACK = [ip_network("127.0.0.0/8"), ip_network("::1/128")]
-TAILNET = [ip_network("100.64.0.0/10"), ip_network("fd7a:115c:a1e0::/48")]
-LAN = [ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10")]
-LAN_FORCED = os.environ.get("KARAOKE_ALLOW_LAN") == "1"
+LAN = [ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 try:
-    _lan_saved = json.loads((LIBRARY / "settings.json").read_text("utf-8")).get("remote") == "wifi"
+    _remote = json.loads((LIBRARY / "settings.json").read_text("utf-8")).get("remote")
 except Exception:  # noqa: BLE001
-    _lan_saved = False
-remote_state = {"lan": LAN_FORCED or _lan_saved}  # เปลี่ยนได้จาก PUT /api/settings {remote}
-TS_BIN = shutil.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-_ts_cache: dict = {"ips": frozenset(), "at": 0.0}
-
-
-def tailscale_ips() -> frozenset:
-    """IP Tailscale ของเครื่องนี้ (เก็บไว้ 60 วิ)"""
-    if time.time() - _ts_cache["at"] < (60 if _ts_cache["ips"] else 5):  # ยังไม่เจอ: ลองใหม่เร็ว ๆ เผื่อเพิ่งเปิด Tailscale
-        return _ts_cache["ips"]
-    ips = set()
-    try:
-        # TAILSCALE_BE_CLI: ตัวแอป Tailscale จาก App Store จะทำตัวเป็นคำสั่งเฉพาะตอนรันจาก Terminal
-        # ถ้าโปรแกรมเปิดจาก Dock (ไม่มีตัวแปร Terminal) มันจะพยายามเปิดหน้าต่างแอปแทนและไม่คืน IP
-        out = subprocess.run([TS_BIN, "ip"], capture_output=True, text=True, timeout=3,
-                             env={**os.environ, "TAILSCALE_BE_CLI": "1"}).stdout
-        for line in out.split():
-            try:
-                ips.add(ip_address(line.strip()))
-            except ValueError:
-                pass
-    except Exception:  # noqa: BLE001  (ไม่มี Tailscale / ปิดอยู่)
-        pass
-    _ts_cache.update(ips=frozenset(ips), at=time.time())
-    return _ts_cache["ips"]
+    _remote = None
+remote_state = {"lan": _remote == "wifi" or (_remote is None and os.environ.get("KARAOKE_ALLOW_LAN") == "1")}
 
 
 def in_nets(ip, nets) -> bool:
@@ -89,24 +62,52 @@ def in_nets(ip, nets) -> bool:
 async def is_trusted(scope) -> bool:
     try:
         client = ip_address(scope["client"][0] if scope.get("client") else "")
-        server = scope.get("server")
-        local = ip_address(server[0]) if server else None
     except ValueError:
         return False
-    if in_nets(client, LOOPBACK):
-        return True
-    if remote_state["lan"] and in_nets(client, LAN):
-        return True
-    if local is not None and in_nets(client, TAILNET):
-        return local in await asyncio.to_thread(tailscale_ips)
-    return False
+    return in_nets(client, LOOPBACK) or (remote_state["lan"] and in_nets(client, LAN))
+
+
+def local_admin(conn: Request | WebSocket) -> bool:
+    return bool(conn.client and ip_address(conn.client.host).is_loopback
+                and conn.url.hostname in {'localhost', '127.0.0.1', '::1'})
+
+
+def same_origin(conn: Request | WebSocket) -> bool:
+    origin = conn.headers.get('origin')
+    if not origin:
+        return isinstance(conn, Request) and conn.method in ('GET', 'HEAD')
+    scheme = 'https' if conn.url.scheme in ('https', 'wss') else 'http'
+    return origin == f"{scheme}://{conn.headers.get('host')}"
 
 
 @app.middleware("http")
 async def only_trusted_clients(request: Request, call_next):
-    if not await is_trusted(request.scope):
-        return PlainTextResponse("ใช้ได้เฉพาะเครื่องนี้และอุปกรณ์ใน Tailscale\nNur für dieses Gerät und Geräte im Tailscale-Netz", status_code=403)
-    return await call_next(request)
+    if not await is_trusted(request.scope) or not same_origin(request):
+        return PlainTextResponse("Access denied", status_code=403)
+    path = request.url.path
+    local = local_admin(request)
+    if not local and path not in ('/api/pair', '/pair.html', '/pair.js', '/logo.svg', '/apple-touch-icon.png'):
+        if not pairs.lookup(request.cookies.get(COOKIE)):
+            if path not in ('/', '/index.html'):
+                return JSONResponse({'detail': 'Pairing required'}, 401)
+            path = '/pair.html'
+        elif request.method == 'DELETE' or path.startswith(('/api/remote', '/api/devices', '/api/settings')):
+            return JSONResponse({'detail': 'Mac only'}, 403)
+
+    if path == '/pair.html':
+        response = FileResponse(STATIC / 'pair.html')
+        response.headers['Referrer-Policy'] = 'same-origin'
+        response.headers['Content-Security-Policy'] = ("default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; "
+                                                       "img-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'")
+    elif path in ('/', '/index.html'):
+        page = (STATIC / 'index.html').read_text('utf-8')
+        response = HTMLResponse(page.replace('<html lang="th">', '<html lang="th" data-local>', 1) if local else page)
+    else:
+        response = await call_next(request)
+    response.headers['X-Frame-Options'] = 'DENY'
+    if path in ('/', '/index.html', '/pair.html') or path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 # ---------------------------------------------------------------- remote control
@@ -132,29 +133,52 @@ class Hub:
             pass
 
     async def presence(self) -> None:
+        ticket = pairs.current()
+        if ticket and ticket.get('owner') and ticket['owner'] is not self.main:
+            pairs.ticket = None  # A guest invitation belongs to one live main screen.
         info = {"type": "presence", "players": len(self.players), "remotes": len(self.remotes),
                 "has_main": self.main is not None}
         for ws in list(self.players):
-            await self.send(ws, {**info, "is_main": ws is self.main})
+            await self.send(ws, {**info, "is_main": ws is self.main,
+                                 "can_invite": ws is self.main and ws in device_sockets})
         for ws in list(self.remotes):
             await self.send(ws, info)
 
 
 hub = Hub()
+device_sockets: dict[WebSocket, str] = {}
 
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
-    if not await is_trusted(ws.scope):  # middleware ข้างบนไม่ครอบ websocket ต้องเช็กเอง
+    if not await is_trusted(ws.scope) or not same_origin(ws):
         await ws.close(code=4403)
         return
-    await ws.accept()
+    device = None
+    if not local_admin(ws):
+        device = pairs.lookup(ws.cookies.get(COOKIE))
+        if not device:
+            await ws.close(code=4401)
+            return
+        device_sockets[ws] = device['id']
     role = None
     try:
+        await ws.accept()
         while True:
-            msg = await ws.receive_json()
+            if device:
+                try:
+                    async with asyncio.timeout(max(0, device['expires'] - time.time())):
+                        msg = await ws.receive_json()
+                except TimeoutError:
+                    await ws.close(code=4401)
+                    break
+                if not pairs.lookup(ws.cookies.get(COOKIE)):
+                    await ws.close(code=4401)
+                    break
+            else:
+                msg = await ws.receive_json()
             kind = msg.get("type")
-            if kind == "hello":
+            if kind == "hello" and role is None:
                 role = "player" if msg.get("role") == "player" else "remote"
                 if role == "player":
                     hub.players.append(ws)  # เครื่องที่เปิดล่าสุดเป็นจอหลัก
@@ -168,11 +192,18 @@ async def ws_endpoint(ws: WebSocket):
                     hub.players.remove(ws)
                 hub.players.append(ws)
                 await hub.presence()
+            elif kind == 'invite' and device and ws is hub.main and remote_state['lan']:
+                data = make_invitation(ws, owner=ws)
+                await hub.send(ws, {'type': 'invitation', 'data': data})
+            elif kind == 'cancel-invite' and pairs.ticket and pairs.ticket.get('owner') is ws:
+                pairs.ticket = None
             elif kind == "state" and role == "player" and ws is hub.main:
                 hub.state = msg.get("state")
                 for r in list(hub.remotes):
                     await hub.send(r, {"type": "state", "state": hub.state})
             elif kind == "cmd" and role == "remote":
+                if msg.get('cmd') == 'guide':
+                    continue  # Microphone activation is a local player action only.
                 if hub.main:
                     await hub.send(hub.main, {"type": "cmd", "cmd": msg.get("cmd"), "args": msg.get("args") or {}})
                 else:
@@ -182,7 +213,10 @@ async def ws_endpoint(ws: WebSocket):
     except Exception:  # noqa: BLE001  (ข้อความเสีย ฯลฯ)
         pass
     finally:
+        device_sockets.pop(ws, None)
         was_main = ws is hub.main
+        if pairs.ticket and pairs.ticket.get('owner') is ws:
+            pairs.ticket = None
         if ws in hub.players:
             hub.players.remove(ws)
         hub.remotes.discard(ws)
@@ -788,18 +822,19 @@ def save_settings(body: Settings):
 
 
 class RemoteVia(BaseModel):
-    via: Literal["tailscale", "wifi"]
+    via: Literal["off", "wifi"]
 
 
 @app.put("/api/remote")
 async def set_remote(body: RemoteVia):
-    """เลือกวิธีต่อรีโมต: tailscale (ใช้ได้ทุกที่ เฉพาะเครื่องในบัญชี) หรือ wifi (ทุกเครื่องใน Wi-Fi เดียวกัน)"""
+    """เลือกใช้เฉพาะ Mac หรือเปิดให้จับคู่ผ่าน Wi-Fi บ้าน"""
     settings = read_settings()
     settings["remote"] = body.via
     SETTINGS_F.write_text(json.dumps(settings), "utf-8")
-    remote_state["lan"] = LAN_FORCED or body.via == "wifi"
+    remote_state["lan"] = body.via == "wifi"
+    pairs.ticket = None
     if not remote_state["lan"]:  # ตัดรีโมตที่ต่อผ่าน Wi-Fi อยู่ทันที ไม่ต้องรอให้หลุดเอง
-        for ws in [*hub.players, *hub.remotes]:
+        for ws in list(device_sockets):
             if not await is_trusted(ws.scope):
                 with contextlib.suppress(Exception):
                     await ws.close(code=1008)
@@ -813,28 +848,97 @@ def lan_ip() -> str | None:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
             sk.connect(("10.255.255.255", 1))
-            return sk.getsockname()[0]
+            host = sk.getsockname()[0]
+            return host if in_nets(ip_address(host), LAN) else None
     except OSError:
         return None
 
 
-@app.get("/api/remote-link")
-def remote_link(request: Request):
-    """ลิงก์รีโมตสำหรับมือถือ + QR (SVG) ให้สแกนจากจอหลัก"""
+@app.post('/api/remote-link')
+async def remote_link(request: Request, remember: bool = False):
+    previous = pairs.current()
+    data = make_invitation(request, remember)
+    await notify_invitation_end(previous)
+    return data
+
+
+async def notify_invitation_end(ticket):
+    if ticket and ticket.get('owner') and pairs.ticket is not ticket:
+        await hub.send(ticket['owner'], {'type': 'invitation-ended', 'id': ticket['id']})
+
+
+def make_invitation(conn: Request | WebSocket, remember: bool = False, owner: WebSocket | None = None):
+    """Return the secret only to the requesting screen, never in shared player state."""
     import segno
 
-    port = request.url.port or 80
+    pairs.ticket = None
+    if not remote_state['lan']:
+        return {'via': 'off'}
+    host = lan_ip()
+    if not host:
+        return {'via': 'wifi', 'wifi': None}
+    ticket = pairs.issue()
+    if owner is not None:
+        ticket['owner'] = owner
+    scheme = 'https' if conn.url.scheme in ('https', 'wss') else 'http'
+    port = conn.url.port or (443 if scheme == 'https' else 80)
+    base = f"{scheme}://{host}:{port}/"
+    qr = f"{base}pair.html#pair={ticket['qr']}&remember={int(remember)}"
+    svg = segno.make(qr, error='m').svg_data_uri(scale=6, border=4, dark='#111', light='#fff')
+    return {'via': 'wifi', 'wifi': {'url': base, 'svg': svg},
+            'pin': ticket['pin'], 'id': ticket['id'], 'expires': ticket['expires']}
 
-    def link(host: str | None):
-        if not host:
-            return None
-        url = f"http://{host}:{port}/#remote"
-        svg = segno.make(url, error="m").svg_data_uri(scale=6, border=2, dark="#111", light="#fff")
-        return {"url": url, "svg": svg}
 
-    ts = next((str(ip) for ip in tailscale_ips() if ip.version == 4), None)
-    via = read_settings().get("remote") or ("wifi" if LAN_FORCED else "tailscale")
-    return {"via": via, "forced": LAN_FORCED, "tailscale": link(ts), "wifi": link(lan_ip())}
+class PairRequest(BaseModel):
+    code: str = Field(max_length=64)
+    name: str = Field(max_length=48)
+    remember: bool = Field(default=False, strict=True)
+
+
+@app.post('/api/pair')
+async def pair(body: PairRequest, request: Request):
+    ticket = pairs.current()
+    owner = ticket.get('owner') if ticket else None
+    inviter = pairs.lookup(owner.cookies.get(COOKIE)) if owner is not None else None
+    if owner is not None and (owner is not hub.main or not inviter or not remote_state['lan']):
+        pairs.ticket = None
+    remember = body.remember and owner is None
+    token = pairs.exchange(body.code, body.name, remember, guest_until=inviter['expires'] if inviter else None)
+    await notify_invitation_end(ticket)
+    if not token:
+        raise HTTPException(401, 'Invalid or expired invitation')
+    response = JSONResponse({'ok': True})
+    response.set_cookie(COOKIE, token, httponly=True, samesite='strict', secure=request.url.scheme == 'https',
+                        max_age=REMEMBER if remember else None)
+    return response
+
+
+@app.get('/api/session')
+async def session():
+    return {'ok': True}
+
+
+@app.get('/api/devices')
+async def devices():
+    ticket = pairs.current()
+    return {'devices': pairs.devices(), 'invitation': ticket['id'] if ticket else None}
+
+
+@app.delete('/api/devices/{device_id}')
+async def revoke(device_id: str):
+    pairs.revoke(device_id)
+    for ws, owner in list(device_sockets.items()):
+        if owner == device_id:
+            with contextlib.suppress(Exception):
+                await ws.close(code=4401)
+    return {'ok': True}
+
+
+@app.delete('/api/remote-link/{invitation_id}')
+async def cancel_invitation(invitation_id: str):
+    if pairs.ticket and pairs.ticket['id'] == invitation_id:
+        pairs.ticket = None
+    return {'ok': True}
 
 
 @app.get("/api/model")

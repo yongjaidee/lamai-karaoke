@@ -152,19 +152,27 @@ const DE = {
     "Altes Modell vor dem Upgrade, etwas Musik im Gesang, ohne Chortrennung – zum Vergleich",
 
   // ---------------------------------------------------------------- QR
-  "ใช้มือถือเป็นรีโมต": "Handy als Fernbedienung",
+  "จับคู่อุปกรณ์": "Gerät koppeln",
+  "สแกนเพื่อเชื่อมต่อชั่วคราวผ่าน Wi-Fi บ้าน (HTTP ไม่เข้ารหัส)": "Für einen vorübergehenden Zugang im Heim-WLAN scannen (HTTP unverschlüsselt).",
+  "ไม่มีกล้อง? เปิดลิงก์นี้": "Keine Kamera? Diesen Link öffnen",
+  "จำเครื่องที่สแกน QR ไว้ 30 วัน": "Per QR gekoppeltes Gerät 30 Tage merken",
+  "สร้างรหัสใหม่": "Neuer Code",
+  "อุปกรณ์ที่จับคู่แล้ว": "Gekoppelte Geräte",
+  "ยังไม่มีอุปกรณ์": "Keine Geräte",
+  "ยกเลิกสิทธิ์": "Zugriff entziehen",
+  "รหัสหมดอายุแล้ว": "Code abgelaufen",
+  "รหัสถูกใช้แล้วหรือหมดอายุ": "Code bereits verwendet oder abgelaufen",
   "วิธีเชื่อมต่อมือถือ": "Verbindungsart fürs Handy",
   "เชื่อมต่อผ่าน": "Verbinden über",
   "Wi-Fi บ้าน": "WLAN zu Hause",
   "ปิด": "Schließen",
   "กำลังสร้าง QR…": "QR-Code wird erstellt…",
   "QR ลิงก์รีโมตผ่าน {1}": "QR-Code für die Fernbedienung über {1}",
-  "สแกนด้วยกล้องมือถือ มือถือต้องเปิด Tailscale และล็อกอินบัญชีเดียวกับ Mac ใช้ได้แม้อยู่คนละเครือข่าย":
-    "Mit der Handykamera scannen. Auf dem Handy muss Tailscale laufen, angemeldet mit demselben Konto wie der Mac. Funktioniert auch aus anderen Netzwerken",
-  "ไม่เจอ Tailscale บน Mac นี้ เปิดแอป Tailscale แล้วล็อกอินก่อน หรือเลือก Wi-Fi บ้านแทน":
-    "Tailscale wurde auf diesem Mac nicht gefunden. Öffne die Tailscale-App und melde dich an, oder wähle stattdessen WLAN zu Hause",
-  "สแกนด้วยกล้องมือถือ มือถือต้องต่อ Wi-Fi เดียวกับ Mac ไม่ต้องติดตั้งอะไรเพิ่ม แต่ทุกเครื่องใน Wi-Fi นี้จะสั่งโปรแกรมได้ จึงควรใช้แค่ Wi-Fi ที่บ้าน":
-    "Mit der Handykamera scannen. Das Handy muss im selben WLAN wie der Mac sein, keine Installation nötig. Aber jedes Gerät in diesem WLAN kann das Programm steuern – nur im Heimnetz verwenden",
+  "เฉพาะ Mac": "Nur Mac",
+  "ปิดการเชื่อมต่อจากอุปกรณ์อื่นแล้ว": "Zugriff von anderen Geräten ist deaktiviert.",
+  "เลือก Wi-Fi บ้าน เพื่อจับคู่ด้วย QR หรือ PIN": "Wähle WLAN zu Hause, um ein Gerät per QR-Code oder PIN zu koppeln.",
+  "ใช้เฉพาะ Wi-Fi ที่ไว้ใจได้ การเชื่อมต่อผ่าน HTTP ไม่ได้เข้ารหัส":
+    "Nur vertrauenswürdiges WLAN verwenden. HTTP ist nicht verschlüsselt.",
   "Mac นี้ยังไม่ได้ต่อ Wi-Fi หรือเครือข่ายในบ้าน": "Dieser Mac ist mit keinem WLAN oder Heimnetz verbunden",
 
   // ---------------------------------------------------------------- จอ / เนื้อเพลง
@@ -174,6 +182,10 @@ const DE = {
   "เลือกเพลงจากรายการเพลง": "Wähle ein Lied aus der Liste",
   "โปรแกรมจะแยกเสียงร้อง กลอง เบส กีตาร์ เปียโน ให้ปรับได้อิสระ": "Gesang, Schlagzeug, Bass, Gitarre und Klavier werden getrennt und sind einzeln regelbar",
   "กำลังเตรียม…": "Wird vorbereitet…",
+  "คำบรรยายวิดีโอ": "Videountertitel",
+  "เปิดคำบรรยายวิดีโอ": "Videountertitel einschalten",
+  "ปิดคำบรรยายวิดีโอ": "Videountertitel ausschalten",
+  "ไม่มีคำบรรยายวิดีโอ": "Keine Videountertitel verfügbar",
   "วิดีโอนี้ไม่อนุญาตให้เล่นนอก YouTube แต่เสียงยังเล่นได้ตามปกติ": "Dieses Video darf nur auf YouTube laufen – der Ton spielt trotzdem normal",
   "วิดีโอนี้ไม่อนุญาตให้เล่นนอก YouTube กำลังดึงภาพมาเล่นในเครื่อง…": "Dieses Video darf nur auf YouTube laufen – das Bild wird lokal geladen…",
   "จอหลักยังไม่ได้เลือกเพลง เลือกเพลงจากรายการได้เลย": "Auf dem Hauptbildschirm läuft noch nichts – wähle einfach ein Lied aus der Liste",
@@ -299,14 +311,14 @@ const DE = {
   "เร็วกว่าเวลาจริง {1}×": "{1}× schneller als Echtzeit",
   "ผิดพลาด": "Fehler",
   "เตรียมเพลงไม่สำเร็จ": "Vorbereitung fehlgeschlagen",
-  "โหลดเสียงไม่สำเร็จ กำลังลองใหม่… (เช็กอินเทอร์เน็ต/Tailscale)": "Ton konnte nicht geladen werden, neuer Versuch… (Internet/Tailscale prüfen)",
+  "โหลดเสียงไม่สำเร็จ กำลังลองใหม่… (เช็กเครือข่าย)": "Ton konnte nicht geladen werden, neuer Versuch… (Netzwerk prüfen)",
   "รอช่วงถัดไป…": "Warte auf nächsten Abschnitt…",
   "จอหลักต้องแตะหน้าจอหนึ่งครั้งเพื่อเปิดเสียง": "Der Hauptbildschirm muss einmal berührt werden, um den Ton einzuschalten",
   "ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์ กำลังลองใหม่…": "Keine Verbindung zum Server, neuer Versuch…",
   "ไม่พบจอหลัก เปิดโปรแกรมบน Mac (โหมดจอหลัก) ก่อน": "Kein Hauptbildschirm. Öffne zuerst das Programm auf dem Mac (als Hauptbildschirm)",
 
   // ---------------------------------------------------------------- ข้อความจากเซิร์ฟเวอร์
-  "ใช้ได้เฉพาะเครื่องนี้และอุปกรณ์ใน Tailscale": "Nur für dieses Gerät und Geräte im Tailscale-Netz",
+
   "ยังไม่มีจอหลักเปิดอยู่": "Es ist noch kein Hauptbildschirm geöffnet",
   "รหัสวิดีโอไม่ถูกต้อง": "Ungültige Video-ID",
   "ค้นหาไม่สำเร็จ: {1}": "Suche fehlgeschlagen: {1}",

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lamai Karaoke · Pair device</title>
+<link rel="icon" href="/logo.svg">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:18px;background:radial-gradient(ellipse at top,#35213a,transparent 65%),#0b0a10;color:#fcf8ff;font:16px/1.45 system-ui,sans-serif;color-scheme:dark}
+main{width:min(100%,404px);padding:clamp(20px,6vw,34px);background:#1a1721;border:1px solid #383041;border-radius:24px;box-shadow:0 24px 64px #0005}
+header{display:flex;align-items:center;gap:9px;font-weight:650}header span{color:#ff75a4}
+h1{font-size:1.5rem;margin:26px 0 0}p{color:#c4bbd1;margin:6px 0 24px;font-size:.93rem}
+label{display:block;font-size:.88rem;margin-top:15px}input,button{font:inherit;accent-color:#ff6599}
+input:not([type=checkbox]),button{width:100%;border-radius:12px;background:#110f17;border:1px solid #504758;color:inherit;padding:12px 14px;margin-top:6px;font-size:16px}
+input#pin{font:600 1.65rem monospace;letter-spacing:.28em;text-align:center;padding-left:1em}input:focus-visible,button:focus-visible{outline:2px solid #ff75a4;outline-offset:2px}
+label:last-of-type{display:flex;align-items:center;gap:6px}input[type=checkbox]{width:17px;height:17px;margin:0 4px 0 0;flex:none}
+button{margin-top:20px;cursor:pointer;font-weight:650;background:#ff76a2;color:#26111b;border:0}button:disabled{opacity:.5}
+#msg{margin:14px 0 0;color:#ffb2cb}#msg:empty{display:none}
+</style>
+<script defer src="/pair.js"></script>
+</head>
+<body>
+<main>
+<header><img src="/logo.svg" width="32" height="32" alt="">Lamai <span>Karaoke</span></header>
+<h1 id="title">Pair this device</h1>
+<p id="hint">Select QR on the Mac or main screen and enter the six-digit PIN. No camera needed.</p>
+<form id="pair" autocomplete="off">
+<label><span>PIN</span><input id="pin" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" placeholder="000000" maxlength="6" required></label>
+<label><span id="label">Device name</span><input id="name" maxlength="48" required></label>
+<label><input id="remember" type="checkbox"><span id="save">Remember for 30 days (Mac-issued PIN only)</span></label>
+<button id="connect">Connect</button>
+</form>
+<p id="msg" role="status"></p>
+</main>
+</body></html>

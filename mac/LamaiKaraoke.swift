@@ -123,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         fm.createFile(atPath: logURL.path, contents: nil)
         let log = try? FileHandle(forWritingTo: logURL)
 
-        // แอปที่เปิดจาก Dock/Finder ไม่ได้ PATH แบบ Terminal: เพิ่มที่อยู่ของ Homebrew (ffmpeg, uv, tailscale)
+        // แอปที่เปิดจาก Dock/Finder ไม่ได้ PATH แบบ Terminal: เพิ่มที่อยู่ของ Homebrew (ffmpeg, uv)
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["PYTHONUNBUFFERED"] = "1"

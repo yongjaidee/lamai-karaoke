@@ -357,9 +357,20 @@ body.remote #bigBtn,body.remote #qrBtn{display:none}
 .qr p{margin:0 0 16px;font-size:13.5px;color:var(--dim);max-width:44ch}
 .qr .codes{display:flex;flex-wrap:wrap;gap:16px;justify-content:center}
 .qr figure{margin:0;display:grid;gap:8px;justify-items:center;font-size:12.5px;color:var(--dim)}
-.qr figure img{width:220px;height:220px;border-radius:10px;background:#fff}
-.qr figure code{font:12px var(--f-mono);color:var(--fg);user-select:all}
+.qr figure img{width:190px;height:190px;border-radius:10px;background:#fff}
 .qr .close{margin:18px auto 0;display:block}
+html:not([data-local]) :is(#qrVia,.pair-actions label,#qrDlg h3,#devices,#modelBox,#libFoot .limit,.item .del,#redoBtn){display:none!important}
+.qr{width:min(92vw,540px);max-height:90dvh;overflow:auto}
+.qr .codes{align-items:center}
+
+.qr .manual{display:grid;gap:6px;justify-items:start;font-size:13px;min-width:0}
+.qr .manual code{user-select:all;overflow-wrap:anywhere;font:13px var(--f-mono)}
+.qr #pairPin{font:600 30px var(--f-mono);letter-spacing:.12em;color:var(--accent)}
+.qr .pair-actions,.qr .device{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;font-size:13px}
+.qr .pair-actions{flex-wrap:wrap}
+.qr .device span{overflow-wrap:anywhere}
+.qr .device small{display:block;color:var(--dim)}
+.qr h3{font-size:15px;border-top:1px solid var(--line);padding-top:14px;margin:16px 0 6px}
 
 /* จอหลักเตี้ย: ย่อคอนโซล */
 @media (min-width:901px) and (max-height:820px){
@@ -557,7 +568,7 @@ body.big .divider,#lyricsSize{display:none}
       <i aria-hidden="true"></i><span id="linkText">กำลังเชื่อมต่อ…</span>
       <button class="mini" id="claimBtn" hidden>ใช้เครื่องนี้เป็นจอหลัก</button>
     </div>
-    <button class="icon-btn" id="qrBtn" aria-label="QR สำหรับเปิดรีโมตบนมือถือ" title="สแกนเปิดรีโมตบนมือถือ">
+    <button hidden class="icon-btn" id="qrBtn" aria-label="จับคู่อุปกรณ์" title="จับคู่อุปกรณ์ · QR / PIN">
       <svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h3v3h-3zm3 3h2v2h-2zm2-3h3v3h-3zm-5 5h3v3h-3zm5 0h3v3h-3z"/></svg>
     </button>
     <button class="btn mode" id="modeBtn"></button>
@@ -637,20 +648,27 @@ body.big .divider,#lyricsSize{display:none}
     </form>
   </dialog>
   <dialog class="qr" id="qrDlg" aria-labelledby="qrTitle">
-    <h2 id="qrTitle">ใช้มือถือเป็นรีโมต</h2>
+    <h2 id="qrTitle">จับคู่อุปกรณ์ · QR / PIN</h2>
     <div class="randsrc qrvia" id="qrVia" role="radiogroup" aria-label="วิธีเชื่อมต่อมือถือ">
       <span>เชื่อมต่อผ่าน</span>
-      <button role="radio" data-v="tailscale" aria-checked="true">Tailscale</button>
+      <button role="radio" data-v="off" aria-checked="true">เฉพาะ Mac</button>
       <button role="radio" data-v="wifi" aria-checked="false">Wi-Fi บ้าน</button>
     </div>
     <p id="qrHint"></p>
     <div class="codes" id="qrCodes"></div>
+    <div class="pair-actions">
+      <label><input type="checkbox" id="rememberQr"> จำเครื่องที่สแกน QR ไว้ 30 วัน</label>
+      <button class="btn" id="newPin">สร้างรหัสใหม่</button>
+    </div>
+    <h3>อุปกรณ์ที่จับคู่แล้ว</h3>
+    <div id="devices"></div>
     <button class="btn close" id="qrClose">ปิด</button>
   </dialog>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <main>
     <div class="bigbar" id="bigBar">
       <span id="bigTitle"></span>
+      <button class="icon-btn toggle" id="bigCcBtn" aria-pressed="false" aria-label="คำบรรยายวิดีโอ" disabled>CC</button>
       <button class="btn" id="bigExit">ออกจากจอใหญ่ <kbd>Esc</kbd></button>
     </div>
     <div class="bigprog" aria-hidden="true"><i id="bigFill"></i></div>
@@ -707,6 +725,7 @@ body.big .divider,#lyricsSize{display:none}
         <button class="icon-btn toggle" id="randBtn" aria-pressed="false" aria-label="สุ่มเพลงเมื่อคิวหมด">
           <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 7h3.5c2 0 3.2 1 4.3 2.7l2.4 4.6C14.3 16 15.5 17 17.5 17H21M3 17h3.5c1.4 0 2.4-.5 3.2-1.4M14.3 8.4c.8-.9 1.8-1.4 3.2-1.4H21M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>
         </button>
+        <button class="icon-btn toggle" id="ccBtn" aria-pressed="false" aria-label="คำบรรยายวิดีโอ" disabled>CC</button>
         <button class="icon-btn" id="bigBtn" aria-label="จอใหญ่" title="จอใหญ่ (F)">
           <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
         </button>
@@ -751,9 +770,11 @@ const store = {
 };
 // โหมด: "player" = จอหลัก เล่นเสียงจริง / "remote" = รีโมต สั่งจอหลัก (ค่าเริ่มต้นบนมือถือ)
 // ลิงก์ .../#remote หรือ .../#player บังคับโหมดได้ (เช่น บุ๊กมาร์กไว้บนมือถือ)
+const LOCAL = document.documentElement.hasAttribute('data-local');
 const MODE = ["#remote", "#player"].includes(location.hash) ? location.hash.slice(1)
-  : store.get("mode", matchMedia("(pointer: coarse)").matches ? "remote" : "player");
+  : store.get("mode", !LOCAL || matchMedia("(pointer: coarse)").matches ? "remote" : "player");
 const REMOTE = MODE === "remote";
+$("guideBtn").disabled = !LOCAL || REMOTE;
 document.body.classList.toggle("remote", REMOTE);
 
 // Layout belongs to this screen. Drag, use arrow keys, or double-click to reset.
@@ -797,6 +818,7 @@ divider(".lyrics", "lyrics", false, i18n.lang === "de" ? "Liedtext" : "เนื
 
 async function api(path, opts){
   const r = await fetch(path, opts);
+  if (!LOCAL && r.status === 401) location.replace('/pair.html');
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
   return r.json();
 }
@@ -1084,7 +1106,7 @@ function rmsDb(an, buf){
   return 20 * Math.log10(Math.sqrt(sum / buf.length) + 1e-9);
 }
 async function setGuide(on){
-  if (REMOTE) { remoteCmd("guide", {on}); return; }
+  if (!LOCAL || REMOTE) return;
   if (on && !guide.an) {
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error(), {name: "NotSupportedError"});
@@ -1104,7 +1126,7 @@ async function setGuide(on){
   }
   if (!on && guide.stream) { guide.stream.getTracks().forEach(t => t.stop()); guide.stream = null; guide.an = null; }
   if (on && !guide.on) toast("เปิดไกด์อัตโนมัติ: ถ้าเงียบไปตอนที่เพลงมีเนื้อร้อง จะเปิดเสียงร้องต้นฉบับช่วย");
-  guide.on = on; guide.active = false; store.set("guide", on);
+  guide.on = on; guide.active = false;
   applyMix(); renderTune(); pushStateSoon();
 }
 function guideTick(){
@@ -1363,19 +1385,19 @@ function drawReady(){
 // Space = เล่น/หยุด ทุกที่ ยกเว้นช่องพิมพ์ข้อความ (slider ใช้ได้)
 const typing = (el) => el.matches("textarea, input:not([type=range]):not([type=button])");
 document.addEventListener("keydown", (e) => {
-  if (e.code !== "Space" || typing(e.target) || $("pasteDialog").open) return;
+  if (e.code !== "Space" || typing(e.target) || document.querySelector('dialog[open]')) return;
   e.preventDefault();
   if (!e.repeat) togglePlay();
 });
 // F = จอใหญ่, Esc = ออก (กรณีเบราว์เซอร์ไม่ได้เข้าเต็มจอจริง เช่น iPad)
 document.addEventListener("keydown", (e) => {
-  if ($("pasteDialog").open || typing(e.target) || e.metaKey || e.ctrlKey || e.altKey || REMOTE) return;
+  if (document.querySelector('dialog[open]') || typing(e.target) || e.metaKey || e.ctrlKey || e.altKey || REMOTE) return;
   if (e.key === "f" || e.key === "F") setBig(!document.body.classList.contains("big"));
   else if (e.key === "Escape" && document.body.classList.contains("big")) setBig(false);
 });
 // กันไม่ให้ปุ่มที่โฟกัสอยู่ถูกกดซ้ำจาก Space ตอนปล่อยปุ่ม (ทำให้หยุดแล้วเล่นต่อทันที)
 document.addEventListener("keyup", (e) => {
-  if (e.code === "Space" && !typing(e.target)) e.preventDefault();
+  if (e.code === "Space" && !typing(e.target) && !document.querySelector('dialog[open]')) e.preventDefault();
 });
 
 /* ------------------------------------------------------------ status */
@@ -1396,7 +1418,7 @@ function renderStatus(){
   }[s.stage];
   if (s.stage === "error") parts.push(`<span class="err">${esc(s.error || "เตรียมเพลงไม่สำเร็จ")}</span>`);
   else if (stageText) parts.push(stageText);
-  if (player.loadError) parts.push('<span class="warn">โหลดเสียงไม่สำเร็จ กำลังลองใหม่… (เช็กอินเทอร์เน็ต/Tailscale)</span>');
+  if (player.loadError) parts.push('<span class="warn">โหลดเสียงไม่สำเร็จ กำลังลองใหม่… (เช็กเครือข่าย)</span>');
   else if (player.waiting) parts.push('<span class="warn">รอช่วงถัดไป…</span>');
   if (s.speed && s.stage === "separating") parts.push(`เร็วกว่าเวลาจริง ${s.speed.toFixed(1)}×`);
   if (s.model_error) parts.push(`<span class="err">${esc(s.model_error)}</span>`);
@@ -1534,12 +1556,31 @@ function setArt(url){ $("backdrop").style.setProperty("--art", url ? `url("${Str
    แล้วเล่นด้วย <video> ในหน้าเอง (mode "local") เพลงที่เคยดึงภาพไว้แล้วเล่นแบบนี้ตั้งแต่แรก */
 const video = {
   yt: null, ready: false, vid: null, broken: false, mode: "yt", poll: null,
+  cc: null, // null = no selectable caption track; never carry CC into the next song
+  setCC(on = this.cc === true){
+    let available = false;
+    if (this.mode === "local") {
+      const tracks = Array.from($("lv").textTracks).filter(t => ["captions", "subtitles"].includes(t.kind));
+      available = tracks.length > 0;
+      tracks.forEach((t, i) => { t.mode = on && i === 0 ? "showing" : "disabled"; });
+    } else if (this.ready && !this.broken) {
+      // Muted embeds can enable CC after onReady. Apply our choice as tracks arrive.
+      try {
+        const track = this.yt.getOption("captions", "tracklist")?.[0];
+        this.yt.setOption("captions", "track", on && track ? track : {});
+        available = !!track;
+      } catch { this.yt.unloadModule?.("captions"); }
+    }
+    this.cc = available ? on : null;
+    renderCC(this.cc); pushStateSoon();
+  },
   load(vid, thumb){
     this.vid = vid; this.broken = false; this.rate = null;
+    this.cc = null; renderCC(null);
     this.useYT();
     setArt(thumb);
     $("cover").hidden = false;
-    $("cover").innerHTML = `${thumb ? `<img src="${thumb}" alt="">` : ""}<span>กำลังเตรียม…</span>`;
+    $("cover").innerHTML = `${thumb ? `<img src="${esc(thumb)}" alt="">` : ""}<span>กำลังเตรียม…</span>`;
     if (REMOTE) return;
     // เคยดึงภาพไว้แล้ว: ไม่ต้องลอง YouTube (รู้อยู่แล้วว่าเล่นไม่ได้)
     api(`/api/songs/${vid}/video/state`).then((r) => { if (this.vid === vid && r.state === "ready") this.useLocal(vid); }).catch(() => {});
@@ -1553,8 +1594,13 @@ const video = {
         videoId: vid,
         playerVars: {mute: 1, controls: 0, disablekb: 1, rel: 0, playsinline: 1, modestbranding: 1, iv_load_policy: 3, fs: 0, cc_load_policy: 0},
         events: {
-          onReady: () => { this.ready = true; this.yt.mute(); try { this.yt.unloadModule("captions"); } catch {} if (this.mode === "yt") this.yt.cueVideoById(this.vid); this.sync(true); },
-          onStateChange: (e) => { if (this.mode === "yt" && (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.CUED)) { if (!this.broken) $("cover").hidden = true; } },
+          onReady: () => { this.ready = true; this.yt.mute(); if (this.mode === "yt") this.yt.cueVideoById(this.vid); this.sync(true); },
+          onApiChange: () => { if (this.mode === "yt") this.setCC(); },
+          onStateChange: (e) => {
+            if (this.mode === "yt" && !this.broken && (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.CUED)) {
+              this.setCC(); $("cover").hidden = true;
+            }
+          },
           onError: () => { if (this.mode === "yt") this.blocked(this.vid); },
         },
       });
@@ -1563,6 +1609,7 @@ const video = {
   // YouTube ไม่ยอมให้เล่นในหน้าเรา: ขอให้เซิร์ฟเวอร์ดึงภาพมา แล้วรอจนพร้อม
   async blocked(vid){
     this.broken = true; $("cover").hidden = false;
+    this.setCC(false);
     const msg = (t) => { const sp = $("cover").querySelector("span"); if (sp && this.vid === vid) sp.textContent = t; };
     msg("วิดีโอนี้ไม่อนุญาตให้เล่นนอก YouTube กำลังดึงภาพมาเล่นในเครื่อง…");
     clearTimeout(this.poll);
@@ -1585,6 +1632,8 @@ const video = {
     $("yt").style.visibility = "hidden";
     const el = $("lv");
     el.hidden = false;
+    this.cc = null; renderCC(null);
+    el.onloadedmetadata = el.textTracks.onaddtrack = () => { if (this.mode === "local" && this.vid === vid) this.setCC(); };
     el.onloadeddata = () => { if (this.vid === vid) { $("cover").hidden = true; this.sync(true); } };
     el.src = `/api/songs/${vid}/video`;
   },
@@ -1632,6 +1681,18 @@ const video = {
     }
   },
 };
+function renderCC(cc){
+  for (const b of [$("ccBtn"), $("bigCcBtn")]) {
+    b.disabled = cc == null;
+    b.setAttribute("aria-pressed", cc === true);
+    b.title = b.disabled ? "ไม่มีคำบรรยายวิดีโอ" : cc ? "ปิดคำบรรยายวิดีโอ" : "เปิดคำบรรยายวิดีโอ";
+  }
+}
+$("ccBtn").onclick = $("bigCcBtn").onclick = () => {
+  if (REMOTE) remoteCmd("cc", {song: player.song?.id, on: !hub.state?.cc});
+  else video.setCC(!video.cc);
+};
+renderCC(null);
 // วิดีโอรับคลิกไม่ได้ (pointer-events:none) คลิกที่จอ = เล่น/หยุดเสียงของเรา และโฟกัสไม่หลุดเข้า iframe
 $("screen").onclick = togglePlay;
 $("screen").ondblclick = () => setBig(!document.body.classList.contains("big"));
@@ -1657,37 +1718,94 @@ $("bigBtn").onclick = () => setBig(true);
 
 /* ------------------------------------------------------------ remote QR */
 const QR_VIA = {
-  tailscale: {name: "Tailscale",
-    hint: "สแกนด้วยกล้องมือถือ มือถือต้องเปิด Tailscale และล็อกอินบัญชีเดียวกับ Mac ใช้ได้แม้อยู่คนละเครือข่าย",
-    none: "ไม่เจอ Tailscale บน Mac นี้ เปิดแอป Tailscale แล้วล็อกอินก่อน หรือเลือก Wi-Fi บ้านแทน"},
+  off: {hint: "ปิดการเชื่อมต่อจากอุปกรณ์อื่นแล้ว",
+    none: "เลือก Wi-Fi บ้าน เพื่อจับคู่ด้วย QR หรือ PIN"},
   wifi: {name: "Wi-Fi บ้าน",
-    hint: "สแกนด้วยกล้องมือถือ มือถือต้องต่อ Wi-Fi เดียวกับ Mac ไม่ต้องติดตั้งอะไรเพิ่ม แต่ทุกเครื่องใน Wi-Fi นี้จะสั่งโปรแกรมได้ จึงควรใช้แค่ Wi-Fi ที่บ้าน",
+    hint: "ใช้เฉพาะ Wi-Fi ที่ไว้ใจได้ การเชื่อมต่อผ่าน HTTP ไม่ได้เข้ารหัส",
     none: "Mac นี้ยังไม่ได้ต่อ Wi-Fi หรือเครือข่ายในบ้าน"},
 };
-let qrData = null;
+let qrData = null, qrTimer, qrBusy = false;
+const dialog = $("qrDlg");
 function renderQr(){
   const via = qrData.via, v = QR_VIA[via], l = qrData[via];
   $("qrVia").querySelectorAll("button").forEach(b => b.setAttribute("aria-checked", b.dataset.v === via));
-  $("qrHint").textContent = v.hint;
+  $("qrHint").textContent = LOCAL ? v.hint : "สแกนเพื่อเชื่อมต่อชั่วคราวผ่าน Wi-Fi บ้าน (HTTP ไม่เข้ารหัส)";
+  dialog.querySelector('.pair-actions').style.display = via === 'off' ? 'none' : '';
   $("qrCodes").innerHTML = l
-    ? `<figure><img alt="QR ลิงก์รีโมตผ่าน ${esc(v.name)}" src="${l.svg}"><code>${esc(l.url)}</code></figure>`
+    ? `<figure><img alt="QR ลิงก์รีโมตผ่าน ${esc(v.name)}" src="${esc(l.svg)}"></figure>
+       <div class="manual"><b>ไม่มีกล้อง? เปิดลิงก์นี้</b><code>${esc(l.url)}</code>
+       <span>PIN</span><code id="pairPin">${esc(qrData.pin)}</code><span id="remaining"></span></div>`
     : `<p>${esc(v.none)}</p>`;
+  countdown();
 }
-$("qrBtn").onclick = async () => {
-  const box = $("qrCodes");
-  box.innerHTML = '<p>กำลังสร้าง QR…</p>';
-  $("qrHint").textContent = "";
-  $("qrDlg").showModal();
-  try { qrData = await api("/api/remote-link"); renderQr(); }
-  catch (e) { box.innerHTML = `<p>${esc(e.message)}</p>`; }
+function countdown(){
+  if (!qrData || !$("remaining")) return;
+  const left = Math.ceil(qrData.expires - Date.now() / 1000);
+  if (left <= 0) $("qrCodes").textContent = "รหัสหมดอายุแล้ว";
+  else $("remaining").textContent = `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2,'0')}`;
+}
+async function listDevices(){
+  const current = qrData;
+  try {
+    const data = await api('/api/devices');
+    if (!dialog.open || current !== qrData) return;
+    if (current?.id && current.id !== data.invitation) $("qrCodes").textContent = "รหัสถูกใช้แล้วหรือหมดอายุ";
+    const list = $("devices");
+    if (list.dataset.snapshot === JSON.stringify(data.devices)) return;
+    list.dataset.snapshot = JSON.stringify(data.devices);
+    list.replaceChildren();
+    if (!data.devices.length) list.textContent = "ยังไม่มีอุปกรณ์";
+    for (const d of data.devices) {
+      const row = document.createElement('div'); row.className = 'device';
+      const name = document.createElement('span'); name.textContent = d.name; name.translate = false;
+      const expiry = document.createElement('small'); expiry.textContent = `⏱ ${new Date(d.expires * 1000).toLocaleString()}`;
+      const remove = document.createElement('button'); remove.className = 'btn'; remove.textContent = 'ยกเลิกสิทธิ์';
+      remove.onclick = async () => {
+        try { await api('/api/devices/' + encodeURIComponent(d.id), {method:'DELETE'}); await listDevices(); }
+        catch (e) { $("qrHint").textContent = e.message; }
+      };
+      name.append(expiry); row.append(name, remove); list.append(row);
+    }
+  } catch (e) { $("qrHint").textContent = e.message; }
+}
+function cancelCode(data){
+  if (data?.id) fetch('/api/remote-link/' + data.id, {method:'DELETE', keepalive:true}).catch(() => {});
+}
+async function newCode(via){
+  if (qrBusy) return;
+  if (!LOCAL) {
+    if (!hub.presence?.can_invite || !hub.send({type:'invite'})) { dialog.close(); return; }
+    $("qrCodes").textContent = 'กำลังสร้าง QR…';
+    return;
+  }
+  qrBusy = true;
+  const controls = dialog.querySelectorAll('#qrVia button,#newPin,#rememberQr');
+  controls.forEach(b => b.disabled = true);
+  $("qrCodes").textContent = 'กำลังสร้าง QR…';
+  try {
+    if (via) await api('/api/remote', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({via})});
+    const data = await api('/api/remote-link?remember=' + $("rememberQr").checked, {method:'POST'});
+    if (!dialog.open) { cancelCode(data); return; }
+    qrData = data; renderQr(); await listDevices();
+  } catch (e) { $("qrCodes").textContent = e.message; }
+  finally { qrBusy = false; controls.forEach(b => b.disabled = false); }
+}
+$("qrBtn").onclick = () => {
+  if (!LOCAL && !hub.presence?.can_invite) return;
+  dialog.showModal(); newCode();
+  qrTimer = setInterval(() => { countdown(); if (LOCAL && !qrBusy) listDevices(); }, 1000);
+};
+$("rememberQr").onchange = $("newPin").onclick = () => newCode();
+dialog.onclose = () => {
+  clearInterval(qrTimer);
+  if (LOCAL) cancelCode(qrData); else hub.send({type:'cancel-invite'});
+  qrData = null;
+  $("qrCodes").replaceChildren(); $("rememberQr").checked = false;
 };
 $("qrVia").onclick = async (e) => {
   const b = e.target.closest("button[data-v]");
   if (!b || !qrData || b.dataset.v === qrData.via) return;
-  const prev = qrData.via;
-  qrData.via = b.dataset.v; renderQr();
-  try { await api("/api/remote", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({via: qrData.via})}); }
-  catch (err) { qrData.via = prev; renderQr(); toast(err.message); }
+  await newCode(b.dataset.v);
 };
 $("qrClose").onclick = () => $("qrDlg").close();
 $("qrDlg").onclick = (e) => { if (e.target === $("qrDlg")) $("qrDlg").close(); };
@@ -2759,9 +2877,16 @@ const hub = {
     this.ws = ws;
     ws.onopen = () => { this.retry = 0; this.send({type: "hello", role: MODE}); pushStateSoon(); renderLink(); };
     ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onHubMessage(m); };
-    ws.onclose = () => {
+    ws.onclose = async e => {
       if (this.ws !== ws) return;
       this.ws = null; this.presence = null; renderLink();
+      if (!LOCAL) {
+        if (e.code === 4401 || e.code === 1008) { location.replace('/pair.html'); return; }
+        try {
+          const r = await fetch('/api/session');
+          if ([401,403].includes(r.status)) { location.replace('/pair.html'); return; }
+        } catch {}
+      }
       setTimeout(() => this.connect(), Math.min(5000, 500 * 2 ** this.retry++));
     };
   },
@@ -2835,7 +2960,7 @@ function playerState(){
   return {
     song: s ? {id: s.id, title: m.title || "", artist: m.artist, track: m.track, channel: m.channel || "", duration: s.duration, singer: m.singer || "",
                thumbnail: m.thumbnail || `https://i.ytimg.com/vi/${s.id}/mqdefault.jpg`} : null,
-    playing: player.playing, waiting: player.waiting, autoplay, pos: s ? player.heard() : 0, view: sharedView(),
+    playing: player.playing, waiting: player.waiting, autoplay, pos: s ? player.heard() : 0, view: sharedView(), cc: video.cc,
     n_chunks: s?.n_chunks || 0, ready: s ? [...s.ready] : [], stage: s?.stage || null,
     mix, status, lyricsOffset: lyrics.offset, tune: {key: tune.key, rate: tune.rate, available: !pitchFailed}, rate: player.playing ? tune.rate : 1,
     guide: {on: guide.on, active: guide.active}, queue: queue.items, random: queue.random, randomSrc: queue.src, randomNext: queue.randomNext,
@@ -2853,6 +2978,12 @@ function onHubMessage(m){
     hub.presence = m; renderLink();
     if (m.is_main) { lastView = ""; pushStateSoon(); }
   }
+  else if (m.type === 'invitation' && dialog.open && hub.presence?.can_invite) {
+    qrData = m.data; renderQr();
+  }
+  else if (m.type === 'invitation-ended' && qrData?.id === m.id) {
+    $("qrCodes").textContent = "รหัสถูกใช้แล้วหรือหมดอายุ";
+  }
   else if (m.type === "state" && REMOTE) applyRemoteState(m.state);
   else if (m.type === "cmd" && !REMOTE) handleCmd(m.cmd, m.args || {});
   else if (m.type === "error") flash(m.message);
@@ -2861,7 +2992,7 @@ function onHubMessage(m){
 function handleCmd(cmd, a){
   const num = (v, lo, hi, d) => Number.isFinite(+v) ? Math.max(lo, Math.min(hi, +v)) : d;
   if (cmd === "open" && a.item && /^[A-Za-z0-9_-]{11}$/.test(a.item.id || "")) {
-    if (player.song?.id !== a.item.id) openSong(a.item);
+    if (player.song?.id !== a.item.id) openSong(slim(a.item));
   } else if (cmd === "toggle") {
     togglePlay();
   } else if (cmd === "seek") {
@@ -2878,8 +3009,6 @@ function handleCmd(cmd, a){
     queueOp(a.op, {item: a.item, key: typeof a.key === "string" ? a.key : undefined, dir: +a.dir, on: !!a.on, src: a.src});
   } else if (cmd === "tune") {
     setTune({key: num(a.key, -TUNE_KEY, TUNE_KEY, tune.key), rate: num(a.rate, TUNE_RATE[0], TUNE_RATE[1], tune.rate)});
-  } else if (cmd === "guide") {
-    setGuide(!!a.on);
   } else if (cmd === "search" && typeof a.q === "string") {
     runSearch(a.q.slice(0, 2048));
   } else if (cmd === "tab" && ["search", "lib", "queue"].includes(a.tab)) {
@@ -2890,6 +3019,7 @@ function handleCmd(cmd, a){
   } else if (cmd === "wipe" && Object.hasOwn(WIPES, a.mode)) {
     wipePref = a.mode; store.set("wipe", wipePref); lyrics.idx = -2; updateOffsetLabel();
   } else if (player.song && a.song === player.song.id) {
+    if (cmd === "cc" && typeof a.on === "boolean" && video.cc != null) video.setCC(a.on);
     if (cmd === "openFinder") openFinder();
     if (cmd === "closeFinder") closeFinder();
     if (cmd === "findLyrics" && lyrics.finder && typeof a.q === "string") {
@@ -2910,6 +3040,7 @@ function handleCmd(cmd, a){
 function applyRemoteState(st){
   const prevStage = player.song?.stage;
   hub.state = st; hub.at = performance.now();
+  renderCC(st?.song ? st.cc : null);
   queue.items = Array.isArray(st?.queue) ? st.queue : [];
   queue.random = !!st?.random; queue.src = RAND_SRC[st?.randomSrc] ? st.randomSrc : "mix"; queue.randomNext = st?.randomNext || null; renderQueue();
   if (st) {
@@ -2968,6 +3099,8 @@ function renderLink(){
   el.title = text;  // จอแคบโชว์แค่จุดสี
   el.dataset.state = cls;
   $("claimBtn").hidden = REMOTE || !p || p.is_main;
+  $("qrBtn").hidden = REMOTE || (!LOCAL && !p?.can_invite);
+  if (!LOCAL && !p?.can_invite && dialog.open) dialog.close();
 }
 $("claimBtn").onclick = () => hub.send({type: "claim"});
 if (REMOTE) { const b = $("modeBtn"); b.textContent = "ใช้เป็นจอหลัก"; b.title = "ใช้เครื่องนี้เป็นจอหลัก"; }
@@ -3001,7 +3134,7 @@ buildMixer();
 refreshLibrary();
 renderQueue();
 renderTune();
-if (!REMOTE && store.get("guide", false)) setGuide(true);
+
 $("singer").value = store.get("singer", "");
 $("singer").oninput = () => store.set("singer", mySinger());
 </script>
