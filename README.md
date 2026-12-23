@@ -6,6 +6,19 @@ sing karaoke, keep a guide vocal, or practice an instrument. Lyrics are synced a
 
 คาราโอเกะส่วนตัวบน Mac: ค้นเพลงจาก YouTube แล้วใช้ AI แยกเสียงร้องและเครื่องดนตรีออกเป็นช่อง ๆ ปรับระดับได้ระหว่างเล่น
 
+## What changed in this fork / สิ่งที่ต่างจากต้นฉบับ
+
+This is [yongjaidee/lamai-karaoke](https://github.com/yongjaidee/lamai-karaoke), based on [Nattawut-dev/lamai-karaoke at `2068dd0`](https://github.com/Nattawut-dev/lamai-karaoke/tree/2068dd0d766166419867c3d25748080356c577d9).
+
+| Area | Changes from upstream |
+|---|---|
+| Remote access | Mac-only mode replaces Tailscale. On trusted home Wi-Fi, pair each browser by QR or six-digit PIN. A paired Windows browser can become the main screen and invite guests. The Mac manages devices. **HTTP is not encrypted.** |
+| Shared controls | Song and lyric searches stay in sync across screens. Drag a divider to resize the song list, video, lyrics or mixer. Double-click to reset it. Sizes are saved separately for player and remote mode. |
+| Thai lyrics | Search Siamzone alongside LRCLIB, paste a Siamzone link, or import lyrics. Search handles common Thai typos and learns English/Thai artist names from matching selections without an LLM. |
+| Timing | Whisper starts while vocals are still being separated. It checks the sung language and progressively highlights matched words, including for pasted lyrics. |
+| Playback | Switch **CC** on the player, remote or fullscreen view. Selectable captions start off for each song, independently of karaoke lyrics. Key and speed controls now have a fallback for HTTP browsers without AudioWorklet. |
+| Storage and downloads | Automatic cleanup removes old non-favorite media but keeps lyrics, timing and transcripts. The installer checks for a JavaScript runtime, and the player retries failed YouTube audio downloads with fresh links. |
+
 ## Requirements
 
 - Mac with **Apple Silicon (M1 or newer)** running **macOS 14 Sonoma or newer**
@@ -30,7 +43,7 @@ Stem separation runs AI models locally on the Mac's GPU, so it is heavy.
 
 ## Windows / Linux
 
-**This project currently supports macOS only. There is no official Windows or Linux version, and none is planned.**
+**The server and native app require macOS.** A paired Windows browser can act as a remote or the main screen. The Mac still downloads and separates the audio. No native Windows or Linux version is planned.
 You are welcome to port it yourself (fork it — the MIT license allows this). Main things to change:
 
 - `start.sh` and `mac/` (Dock app in Swift) are macOS-only → write a `.bat`/PowerShell launcher or use `uv run uvicorn server.app:app --port 8765`
@@ -38,17 +51,20 @@ You are welcome to port it yourself (fork it — the MIT license allows this). M
 - GPU: change the device selection in `server/engine.py` from `mps` to `cuda` for NVIDIA GPUs
 
 
-ตอนนี้รองรับเฉพาะ **macOS** เท่านั้น ไม่มีแผนทำเวอร์ชัน Windows/Linux ถ้าต้องการ สามารถ fork ไปพัฒนาต่อเองได้ตามสัญญาอนุญาต MIT (ดูรายการที่ต้องแก้ด้านบน)
+เซิร์ฟเวอร์และแอปต้องใช้ **macOS** แต่เปิดเบราว์เซอร์บน Windows แล้วจับคู่เป็นรีโมตหรือจอหลักได้ ไม่มีแผนทำแอปสำหรับ Windows/Linux ถ้าต้องการ สามารถ fork ไปพัฒนาต่อเองได้ตามสัญญาอนุญาต MIT (ดูรายการที่ต้องแก้ด้านบน)
 
 ## Install / ติดตั้ง
 
-Open **Terminal** (Spotlight → type "Terminal"), paste this line, and press Enter:
+Open **Terminal** (Spotlight → type "Terminal"), paste the entire command, and press Enter:
 
 เปิดแอป **Terminal** (กด ⌘ + Space พิมพ์ "Terminal") วางคำสั่งนี้แล้วกด Enter:
 
 ```bash
-zsh -c "$(curl -fsSL https://raw.githubusercontent.com/Nattawut-dev/lamai-karaoke/main/install.sh)"
+LAMAI_REPO=https://github.com/yongjaidee/lamai-karaoke.git \
+  zsh -c "$(curl -fsSL https://raw.githubusercontent.com/yongjaidee/lamai-karaoke/main/install.sh)"
 ```
+
+**Already have upstream installed?** `LAMAI_REPO` selects the repository for a new clone only. An existing checkout keeps its current remote. To keep both source trees, add `LAMAI_DIR="$HOME/lamai-karaoke-fork"` before `LAMAI_REPO` and use that directory for updates. Both builds use the same Mac app name; set `LAMAI_NO_APP=1` to try the fork in Terminal without replacing the app.
 
 The installer ([install.sh](install.sh)):
 
@@ -81,13 +97,15 @@ cd ~/lamai-karaoke && ./start.sh      # opens http://localhost:8765
 
 ```bash
 brew install uv ffmpeg deno
-git clone https://github.com/Nattawut-dev/lamai-karaoke.git && cd lamai-karaoke
+git clone https://github.com/yongjaidee/lamai-karaoke.git && cd lamai-karaoke
 ./start.sh              # or ./mac/build.sh to build the app
 ```
 
 Installer options: `LAMAI_DIR=<path>` (install location), `LAMAI_NO_APP=1` (skip building the app).
 
 ### Uninstall / ถอนการติดตั้ง
+
+**If you installed both versions**, don't run the full uninstall commands below. Back up `library/` and remove only the checkout you no longer need. The app and model caches may be shared.
 
 ```bash
 rm -rf ~/lamai-karaoke "/Applications/Lamai Karaoke.app" "$HOME/Applications/Lamai Karaoke.app" "$HOME/Library/Logs/Lamai Karaoke"
@@ -105,10 +123,10 @@ Use the Mac app or `http://localhost:8765` for administration. Choose **Wi-Fi �
 1. On the Mac player click **QR**. Keep the dialog open. One invitation works for one browser and expires in five minutes, after five incorrect entries, or when you close the dialog. Use **สร้างรหัสใหม่** for the next device.
 2. **Windows or no camera:** type the displayed URL in a browser, enter the six-digit PIN and click Connect. Use a recognizable name and check *Remember this device* only on a private computer. **Phone:** scan the QR to connect automatically. To remember a phone, check the 30-day option on the Mac **before** scanning the updated QR.
 3. Temporary sessions last up to 12 hours and end on server restart. Remembered browsers last up to 30 days on the same host and browser profile. The Mac lists devices and expiry times in the QR dialog. **ยกเลิกสิทธิ์** revokes access and disconnects the device. Device names are supplied by the browser, not verified identities. Share invitations only with trusted people: paired browsers can control playback, switch to player mode, and edit shared lyrics and favorites.
-4. **Pair from a second screen:** on a paired computer select **ใช้เป็นจอหลัก** (Use as main screen), then click **QR**. A phone can scan the code or enter the PIN for temporary access only. Switching main screens cancels any unused invitation from the previous screen. Creating a new code replaces the previous one.
+4. **Pair from a second screen:** on a paired computer select **ใช้เป็นจอหลัก** (Use as main screen), then click **QR**. A phone can scan the code or enter the PIN for temporary access only, no longer than the inviting browser's remaining session. If that browser loses its main-screen role, its unused invitation is canceled. Creating a new code replaces the previous one.
 5. Only the local Mac can grant 30-day access, manage devices, change network, model or storage settings, and delete songs. Enable microphone assistance directly on the Mac player each time. No microphone activation from a remote.
 
-บน Mac กดปุ่ม QR เพื่อจับคู่ สแกนด้วยมือถือ หรือเปิด URL ที่แสดงบนคอมพิวเตอร์แล้วกรอก PIN 6 หลัก รหัสใช้ได้ครั้งเดียวภายใน 5 นาที ปิดหน้าต่างเพื่อยกเลิกรหัส ยกเลิกสิทธิ์อุปกรณ์ได้จากรายการในหน้าต่างเดียวกัน
+บน Mac กด **QR → Wi-Fi บ้าน** แล้วสแกนด้วยมือถือ หรือเปิด URL ที่แสดงบนคอมพิวเตอร์แล้วกรอก PIN 6 หลัก รหัสใช้ได้ครั้งเดียวภายใน 5 นาที ปิดหน้าต่างเพื่อยกเลิกรหัส คอมพิวเตอร์ที่จับคู่แล้วกด **ใช้เป็นจอหลัก → QR** เพื่อเชิญแขกชั่วคราวได้ จัดการอุปกรณ์และยกเลิกสิทธิ์ได้ที่ Mac เท่านั้น ใช้เฉพาะเครือข่ายที่ไว้ใจได้ เพราะ HTTP ไม่ได้เข้ารหัส
 
 ## Basic usage / วิธีใช้งานเบื้องต้น
 
@@ -120,8 +138,8 @@ Use the Mac app or `http://localhost:8765` for administration. Choose **Wi-Fi �
 6. **Queue** — press **+ คิว** on any song to queue it; songs play one after another and the next one is prepared in advance. Enter a singer name to show whose turn is next. / กด **+ คิว** เพื่อต่อคิว เพลงจะเล่นต่อกันเอง ใส่ชื่อผู้ร้องได้ จะขึ้นบนจอว่าถึงคิวใคร
 7. **Phone remote** — click QR, choose home Wi-Fi and scan the code to search, queue, and control the mixer. / กดปุ่ม QR เลือก Wi-Fi บ้าน แล้วสแกนด้วยมือถือ ใช้มือถือเป็นรีโมตค้นเพลง ต่อคิว และปรับเสียงได้
 
-Other features: auto guide (uses the mic to bring back the original vocal when you stop singing), favorites, dark/light theme, Thai/German UI, and model selection at the bottom of the Library tab.
-ฟีเจอร์อื่น: ไกด์อัตโนมัติ (ใช้ไมค์ฟัง ถ้าเงียบจะเปิดเสียงร้องต้นฉบับช่วย) · เพลงโปรด · ธีมมืด/สว่าง · ภาษาไทย/เยอรมัน · เลือกโมเดลแยกเสียงได้ท้ายแท็บคลังเพลง
+Other features: auto guide on the Mac player (uses the mic to bring back the original vocal when you stop singing), favorites, dark/light theme, Thai/German UI, and model selection at the bottom of the Mac's Library tab.
+ฟีเจอร์อื่น: ไกด์อัตโนมัติบน Mac (ใช้ไมค์ฟัง ถ้าเงียบจะเปิดเสียงร้องต้นฉบับช่วย) · เพลงโปรด · ธีมมืด/สว่าง · ภาษาไทย/เยอรมัน · เลือกโมเดลแยกเสียงได้ท้ายแท็บคลังเพลงบน Mac
 
 ### Library storage / พื้นที่จัดเก็บ
 
@@ -183,6 +201,8 @@ Built on these open-source projects (each under its own license):
 - [mlx-whisper](https://github.com/ml-explore/mlx-examples) — lyric timing
 - [LRCLIB](https://lrclib.net) — lyrics database
 - [FastAPI](https://fastapi.tiangolo.com), [Uvicorn](https://www.uvicorn.org)
+
+Thai lyrics and artist listings: [Siamzone](https://www.siamzone.com/music/thailyric/).
 
 ## License
 
