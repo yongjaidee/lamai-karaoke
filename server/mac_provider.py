@@ -46,6 +46,30 @@ def recording_file(library, recording_id, *, check_only=False):
     return None
 
 
+def shazam_id_file(root, recording_id):
+    """Read a connected-library lyrics file through the built LamaiSearch helper."""
+    if not re.fullmatch('[0-9]{1,16}', str(recording_id)):
+        return None
+    if not _search_slots.acquire(timeout=2):
+        return None
+    try:
+        helper = root / 'mac/build/LamaiSearch'
+        if not helper.exists():
+            return None
+        proc = subprocess.run([helper], input=json.dumps({'id': str(recording_id)}).encode(),
+                              cwd=root / 'library', stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=9, check=True)
+        reply = json.loads(proc.stdout)
+        text = reply.get('local') if isinstance(reply, dict) else None
+        if not isinstance(text, str) or not (0 < len(text) <= 30_000):
+            return None
+        return text.lstrip('\ufeff')
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+    finally:
+        _search_slots.release()
+
+
 def shazam_search(root, query):
     """The separate WebKit process accepts keywords only. Never forward a URL to open."""
     if not _search_slots.acquire(timeout=2):

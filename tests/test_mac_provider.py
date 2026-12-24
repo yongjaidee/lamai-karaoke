@@ -122,3 +122,66 @@ class MacFallback(TestCase):
         saved = app.lyrics_request(VID, request=request())
         self.assertEqual(saved['source'], 'Local')
         self.assertEqual(len(saved['aligned']['starts']), len(LINES))
+
+    @skipUnless(sys.platform == 'darwin' and shutil.which('swiftc'), 'macOS Swift required')
+    def test_native_shazam_command_validates_and_reads_id(self):
+        # Compile the REAL sources under -D LAMAI_SEARCH exactly as start.sh
+        # does (LamaiKaraoke.swift staged as main.swift beside LamaiProvider.swift)
+        # and exercise the id/lyrics branch of it.
+        staging = self.root / 'staging'
+        staging.mkdir()
+        (staging / 'main.swift').write_text((ROOT / 'mac/LamaiKaraoke.swift').read_text())
+        (staging / 'LamaiProvider.swift').write_text((ROOT / 'mac/LamaiProvider.swift').read_text())
+        helper = self.root / 'mac/build/LamaiSearch'
+        helper.parent.mkdir(parents=True)
+        subprocess.run(['swiftc', '-O', '-swift-version', '5', '-D', 'LAMAI_SEARCH',
+                        '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'ServiceManagement',
+                        str(staging / 'main.swift'), str(staging / 'LamaiProvider.swift'),
+                        '-o', str(helper)], check=True)
+        folder = self.root / 'library' / 'lyrics'
+        folder.mkdir(parents=True)
+        text = '\ufeff' + '\n'.join(LINES)  # BOM must be stripped on the way out
+        (folder / 'shazam-785.txt').write_text(text)
+
+        def run(payload):
+            proc = subprocess.run([str(helper)], input=json.dumps(payload).encode(),
+                                  cwd=self.root / 'library', stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, check=True)
+            return json.loads(proc.stdout or b'{}')
+
+        self.assertEqual(run(dict(id='785')), {'local': '\n'.join(LINES)})
+        self.assertEqual(run(dict(id='786')), {})    # missing file -> empty
+        # fail closed on invalid command payloads (exit 2 = bad command)
+        for payload in [{}, dict(id='7x'), dict(id='1' * 17), dict(id='785', query='x'), dict(id='')]:
+            proc = subprocess.run([str(helper)], input=json.dumps(payload).encode(),
+                                  cwd=self.root / 'library', stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL)
+            self.assertEqual(proc.returncode, 2, payload)
+            self.assertEqual(proc.stdout, b'', payload)
+
+    @skipUnless(sys.platform == 'darwin' and shutil.which('swiftc'), 'macOS Swift required')
+    def test_id_file_prefer_helper_then_python_fallback(self):
+        # app.shazam_request with id: the built LamaiSearch helper supplies the
+        # text when present; the Python reader is the fallback when absent.
+        helper = self.root / 'mac/build/LamaiSearch'
+        helper.parent.mkdir(parents=True)
+        helper.write_text('#!/bin/sh\n')  # stand-in binary: exists() gate only
+        folder = self.root / 'library' / 'lyrics'
+        folder.mkdir(parents=True)
+        text = '\n'.join(LINES)
+        (folder / 'shazam-785.txt').write_text(text)
+        with patch('subprocess.run') as run:
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps({'local': text}).encode())
+            self.assertEqual(app.mac_provider.shazam_id_file(self.root, '785'), text)
+            self.assertEqual(json.loads(run.call_args.kwargs['input']), {'id': '785'})
+            self.assertEqual(run.call_args.kwargs['cwd'], self.root / 'library')
+            # timeout while the helper still exists: None, and the mock ran
+            run.reset_mock()
+            run.side_effect = subprocess.TimeoutExpired('helper', 9)
+            self.assertEqual(app.mac_provider.shazam_id_file(self.root, '785'), None)
+            run.assert_called_once()
+        # helper missing -> Python fallback; id validation fail-closed
+        helper.unlink()
+        self.assertEqual(app.mac_provider.shazam_id_file(self.root, '785'), None)
+        self.assertEqual(app.mac_provider.shazam_id_file(self.root, '../x'), None)
+        self.assertEqual(app.mac_provider.shazam_id_file(self.root, '1' * 17), None)

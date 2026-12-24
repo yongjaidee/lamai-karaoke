@@ -24,7 +24,9 @@ final class NoRedirects: NSObject, URLSessionTaskDelegate {
                     completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+#if !LAMAI_SEARCH
 @main
+#endif
 struct LamaiProvider {
     // The server starts us in library/. Only read a regular file for this exact video.
     static func local(_ video: String) -> String? {
@@ -39,7 +41,9 @@ struct LamaiProvider {
             guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
                   info.st_size > 0, info.st_size <= 120_000,
                   let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: 120_001),
-                  let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let text = String(data: data, encoding: .utf8)?
+                      .trimmingCharacters(in: CharacterSet(charactersIn: "\u{feff}"))
+                      .trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty, text.unicodeScalars.count <= 30_000 else { continue }
             return text
         }

@@ -1063,7 +1063,11 @@ def shazam_request(vid: str, body: ShazamLookup, request: Request):
     if (body.query is None) == (body.id is None):
         raise HTTPException(400, 'Supply either a query or a recording ID')
     if body.id:
-        text = mac_provider.recording_file(LIBRARY, body.id)
+        # Connected-library file through the built LamaiSearch helper when it
+        # exists; the Python file reader is the fallback when it does not.
+        text = mac_provider.shazam_id_file(ROOT, body.id)
+        if text is None:
+            text = mac_provider.recording_file(LIBRARY, body.id)
         return {'ok': True, 'id': body.id, 'text': text} if text else {'ok': False, 'error': 'missing'}
     query = (body.query or '').strip()
     if not query or not query.isprintable():

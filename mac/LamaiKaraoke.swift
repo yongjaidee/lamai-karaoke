@@ -10,6 +10,25 @@ import WebKit
 let PORT = 8765
 let BASE = "http://127.0.0.1:\(PORT)"
 
+#if LAMAI_SEARCH
+// start.sh runs one command per process. Accept either a query (recording
+// discovery) or an ASCII numeric id (connected-library lyrics file), never both.
+func shazamCommand(_ object: Any?) -> [String: String]? {
+    guard let fields = object as? [String: String] else { return nil }
+    if let query = fields["query"] {
+        guard fields.count == 1, !query.isEmpty, query.count <= 120 else { return nil }
+        return ["query": query]
+    }
+    if let id = fields["id"] {
+        let ascii = id.utf8
+        guard fields.count == 1, (1...16).contains(ascii.count),
+              ascii.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else { return nil }
+        return ["id": id]
+    }
+    return nil
+}
+#endif
+
 // ภาษาของเมนู/ข้อความในแอป ตามที่เลือกในหน้าเว็บ (ปุ่ม TH/DE ส่งมาทาง messageHandler "lamai")
 // ยังไม่เคยเลือก: ตามภาษาของระบบ (เยอรมัน = de, นอกนั้นไทย)
 var appLang: String {
@@ -572,11 +591,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 let app = NSApplication.shared
 let delegate = AppDelegate()
 #if LAMAI_SEARCH
-// start.sh: one metadata search on stdin, one JSON response, no app window.
+// start.sh: one search or connected-library lyrics read on stdin, one JSON
+// response, no app window. Discovery first; an id reads library/lyrics.
 app.setActivationPolicy(.prohibited)
 let input = FileHandle.standardInput.readDataToEndOfFile()
-guard input.count <= 4096, let fields = try? JSONDecoder().decode([String:String].self, from: input),
-      fields.count == 1, let query = fields["query"], !query.isEmpty, query.count <= 120 else { exit(2) }
+guard input.count <= 4096, let object = try? JSONSerialization.jsonObject(with: input),
+      let fields = shazamCommand(object) else { exit(2) }
+if let id = fields["id"] {
+    if let text = LamaiProvider.local("shazam-\(id)") {
+        FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: ["local": text]))
+    } else { print("{}") }
+    exit(0)
+}
+let query = fields["query"] ?? ""
 DispatchQueue.main.async { delegate.shazamSearch(query: query, reqId: 1) }
 DispatchQueue.main.asyncAfter(deadline: .now() + 21) { exit(3) }
 #else
