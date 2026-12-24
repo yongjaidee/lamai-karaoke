@@ -208,6 +208,8 @@ const DE = {
   "กรุณาวางเนื้อเพลง": "Bitte füge einen Liedtext ein",
   "บันทึกไม่ได้ ตรวจสอบเนื้อเพลง": "Speichern fehlgeschlagen. Bitte Text prüfen.",
   "รอ AI ฟังเสียงร้อง · กดค้นหาเพื่อเลือกเนื้อเพลงเอง": "Warte auf die Gesangserkennung · Über die Suche kannst du selbst einen Text wählen",
+  "คลิกบรรทัดที่กำลังร้องเพื่อซิงก์ได้ทันที": "Klicke auf die gerade gesungene Zeile, um sie sofort zu synchronisieren",
+  "ซิงก์เอง · เวลาโดยประมาณ{1}": "Manuell · geschätzte Zeiten{1}",
   "AI จับเวลาไม่ได้ · กดค้นหาเพื่อเลือกเนื้อเพลงอื่น": "Keine Zeitmarken verfügbar · Wähle über die Suche einen anderen Text",
   "เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง": "Verbindung fehlgeschlagen, bitte erneut versuchen",
   "ไม่พบเนื้อเพลง ลองค้นหาด้วยชื่อเพลงหรือศิลปิน": "Kein Text gefunden. Suche nach Titel oder Künstler",

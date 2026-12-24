@@ -206,6 +206,8 @@ body.big .lyrics-track.linemode .lyric.now{color:#ff5c8a}
 .lyric .w.part{background:linear-gradient(90deg,var(--accent) var(--p),var(--fg) var(--p));-webkit-background-clip:text;background-clip:text;color:transparent}
 .lyrics-msg{color:var(--dim);font-size:14px;padding:20px 4px;display:grid;gap:10px}
 .lyrics-body.finding{overflow:auto;mask-image:none;-webkit-mask-image:none;padding:14px 16px}
+.lyrics-body.finding .lyric:not(.past,.now){color:var(--dim)}
+.lyrics-body.finding .lyric[data-i]:hover{color:var(--accent)}
 .lyrics-head:has(#lyricsBack:not([hidden])) > :not(b,#lyricsBack,#pasteOpen,#googleLyrics){display:none}
 .lyrics-head #lyricsBack{color:var(--accent);font-weight:600}
 .lyr-cand[aria-current="true"]{border-color:var(--accent)}
@@ -318,6 +320,7 @@ body.big .screenbox{height:100%;display:grid;place-items:center;background:#000}
 body.big .screen{width:min(100vw,100dvh * 16 / 9);border-radius:0;box-shadow:none}
 body.big .lyrics{position:fixed;left:0;right:0;bottom:0;height:36dvh;background:linear-gradient(transparent,rgba(0,0,0,.72) 35%,rgba(0,0,0,.88));border:0;border-radius:0;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:none}
 body.big .lyrics-body{padding:0 6vw;text-align:center;mask-image:none;-webkit-mask-image:none}
+body.big #lyricsBody.finding:has(.lyric[data-i]){pointer-events:auto}
 body.big .lyric{font-size:clamp(22px,2.8vw,42px);color:rgba(255,255,255,.6);padding:.15em 0;transform-origin:center}
 body.big .lyric.past{opacity:0}
 body.big .lyric[data-cd]::before{left:50%;transform:translateX(-50%);font-size:.6em;color:#ff5c8a;bottom:100%}
@@ -1900,7 +1903,7 @@ function onsetCurve(){
   return oc;
 }
 function alignLyrics(){
-  if (lyrics.sync) return;  // AI ฟังเสียงร้องแล้ว แม่นกว่า
+  if (lyrics.sync || lyrics.draft) return;  // Don't realign a temporary tap estimate.
   const L = lyrics.lines;
   lyrics.base = null; lyrics.conf = null;
   if (!lyrics.act || L.length < 4 || !player.song) { updateOffsetLabel(); return; }
@@ -1982,7 +1985,7 @@ function lyricsShift(){
 function lineTime(i){ const st = lineStarts(); return (st ? st[i] : lyrics.lines[i].t + (lyrics.shift ?? 0)) + lyrics.offset; }
 function saveOffset(){
   clearTimeout(nudgeOffset.t); nudgeOffset.t = null;
-  if (REMOTE || !player.song || lyrics.source === "Whisper") return;
+  if (REMOTE || !player.song || lyrics.draft || lyrics.source === "Whisper") return;
   const id = player.song.id, body = {offset: lyrics.offset, shift: lyricsShift()};
   lyrics.shift = body.shift;
   api(`/api/songs/${id}/lyrics/offset`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}).catch(() => {});
@@ -2032,15 +2035,38 @@ function parseLRC(text){
   }
   return out.sort((a, b) => a.t - b.t).filter(l => l.text);
 }
+// Match server.plain_lines: blank lines and [section] headers have no timing slot.
+function draftRows(text){
+  return text.split(/\r\n?|\n/).map(s => s.trim()).filter(s => s && !/^\[.*\]$/.test(s));
+}
 function setLrc(lrc){
   lyrics.lrc = lrc;
-  lyrics.lines = parseLRC(lrc).map(l => ({...l, words: splitWords(l.text)}));
+  const anchor = lyrics.draft?.anchor;
+  const rows = anchor ? draftRows(lyrics.draft.text).map((text, i) =>
+    ({text, t: anchor.time + (i - anchor.index) * anchor.step})) : parseLRC(lrc);
+  lyrics.lines = rows.map(l => ({...l, words: splitWords(l.text)}));
+}
+function tapDraft(index){
+  const draft = lyrics.draft;
+  if (!draft?.text || !Number.isInteger(index) || index < 0 || !player.song) return;
+  const count = draftRows(draft.text).length;
+  if (index >= count) return;
+  if (REMOTE) return remoteCmd("lyrics", {song: player.song.id, line: index});
+  // Start immediately, even during a long intro. Only real alignment goes into the cache.
+  const step = Math.max(2, Math.min(6, (player.song.duration || 0) / count || 4));
+  const time = Math.max(0, Math.round((player.heard() - 0.15) * 100) / 100);
+  draft.anchor = {index, time, step};
+  draft.tail = [];
+  lyrics.sync = lyrics.base = null;
+  lyrics.offset = lyrics.shift = 0;
+  setLrc(""); renderLyrics(); pushStateSoon();
 }
 function displayLyrics(s, r){
   clearTimeout(nudgeOffset.t); nudgeOffset.t = null; clearTimeout(lyrics.syncTimer);
   lyrics.offset = r.offset || 0; lyrics.shift = r.shift ?? 0; lyrics.base = null; lyrics.conf = null;
   lyrics.sync = r.aligned || null; lyrics.syncState = null;
   lyrics.source = r.source || (r.lrc ? "LRCLIB" : "");
+  lyrics.draft = null;
   setLrc(r.lrc || "");
   lyrics.draft = lyrics.lines.length ? null : {text: r.plain || "", errors: r.errors || [], state: "waiting"};
   renderLyrics(); pushStateSoon();
@@ -2062,6 +2088,17 @@ async function pollDraft(song, draft, retryWithVocals, since = 0){
   }
   if (player.song !== song || lyrics.draft !== draft) return;
   if (result.lyrics) {
+    if (draft.anchor) {
+      // Keep the tapped line at the heard position, now using real word spacing.
+      const r = result.lyrics, i = draft.anchor.index;
+      const start = r.aligned?.starts?.[i];
+      if (r.plain !== draft.text || !r.lrc || !Number.isFinite(start)) return;
+      const offset = Math.round((lineTime(i) - start) * 100) / 100;
+      if (Math.abs(offset) > 60) return; // Outside the supported offset range; keep manual timing.
+      displayLyrics(song, {...r, offset});
+      saveOffset();
+      return;
+    }
     if (retryWithVocals && result.lyrics.source === "Whisper") {
       // A first play can finish the initial lookup before vocals are available.
       try {
@@ -2078,7 +2115,7 @@ async function pollDraft(song, draft, retryWithVocals, since = 0){
   if (["waiting", "queued", "running"].includes(result.state)) {
     const preview = result.preview;
     lyrics.syncState = {state: result.state, progress: result.progress};
-    if (preview?.lrc) {
+    if (preview?.lrc && !draft.anchor) {
       draft.tail = preview.tail || [];
       lyrics.sync = preview.aligned;
       lyrics.source = preview.source || lyrics.source;
@@ -2086,7 +2123,7 @@ async function pollDraft(song, draft, retryWithVocals, since = 0){
       renderLyrics();
     }
     lyrics.syncTimer = setTimeout(() => pollDraft(song, draft, retryWithVocals, result.revision), 1000);
-  } else if (lyrics.lines.length) {
+  } else if (lyrics.lines.length && !draft.anchor) {
     // An inconclusive final match must not leave a provisional clock active.
     setLrc(""); lyrics.sync = lyrics.syncState = null; renderLyrics();
   }
@@ -2095,7 +2132,8 @@ async function pollDraft(song, draft, retryWithVocals, since = 0){
 function renderDraftStatus(){
   if (lyrics.lines.length) { updateOffsetLabel(); return; }
   const d = lyrics.draft;
-  const message = ["waiting", "queued", "running"].includes(d.state)
+  const message = d.text.trim() ? "คลิกบรรทัดที่กำลังร้องเพื่อซิงก์ได้ทันที"
+    : ["waiting", "queued", "running"].includes(d.state)
     ? "รอ AI ฟังเสียงร้อง · กดค้นหาเพื่อเลือกเนื้อเพลงเอง"
     : "AI จับเวลาไม่ได้ · กดค้นหาเพื่อเลือกเนื้อเพลงอื่น";
   $("draftStatus").textContent = message;
@@ -2552,20 +2590,19 @@ function renderLyrics(){
   lyrics.idx = -1; lyrics.cd = "";
   $("lyricSource").textContent = lyrics.source || "";
   renderStatus(); // Lyrics can arrive or change after playback status polling stops.
-  body.classList.toggle("finding", !lyrics.lines.length);
+  const draft = lyrics.draft;
+  body.classList.toggle("finding", !!draft);
+  if (!draft) body.scrollTop = 0;
+  const row = (text, i) => `<div class="lyric" data-i="${i}">${esc(text)}</div>`;
   if (lyrics.draft && !lyrics.lines.length) {
     $("offsetLabel").textContent = "";
-    body.innerHTML = '<div class="lyr-note" id="draftErrors"></div><div class="lyr-note" id="draftStatus"></div><p translate="no" style="white-space:pre-line"></p>';
-    body.querySelector("p").textContent = lyrics.draft.text;
+    body.innerHTML = '<div class="lyr-note" id="draftErrors"></div><div class="lyr-note" id="draftStatus"></div>' +
+      `<div class="lyrics-track" translate="no">${draftRows(draft.text).map(row).join("")}</div>`;
     renderDraftStatus();
     return;
   }
-  body.innerHTML = `<div class="lyrics-track" id="lyrTrack">${lyrics.lines.map((l, i) => `<div class="lyric" data-i="${i}">${esc(l.text)}</div>`).join("")}</div>`;
-  for (const text of lyrics.draft?.tail || []) {
-    const row = document.createElement("div");
-    row.className = "lyric"; row.textContent = text;
-    $("lyrTrack").append(row);
-  }
+  const texts = lyrics.lines.map(l => l.text).concat(draft?.tail || []);
+  body.innerHTML = `<div class="lyrics-track" id="lyrTrack">${texts.map(row).join("")}</div>`;
   updateOffsetLabel();
 }
 function updateOffsetLabel(){
@@ -2574,7 +2611,11 @@ function updateOffsetLabel(){
   if (!lyrics.lines.length) { el.textContent = ""; el.title = ""; return; }
   const adj = lyrics.offset ? ` ${lyrics.offset > 0 ? "+" : ""}${lyrics.offset.toFixed(1)}s` : "";
   const ss = lyrics.syncState;
-  if (lyrics.sync && ss?.state === "running") {
+  if (lyrics.draft?.anchor) {
+    el.textContent = `ซิงก์เอง · เวลาโดยประมาณ${adj}`;
+    el.title = "คลิกบรรทัดที่กำลังร้องเพื่อซิงก์ได้ทันที";
+  }
+  else if (lyrics.sync && ss?.state === "running") {
     el.textContent = `Whisper · ${Math.round(ss.progress * 100)}%${adj}`;
     el.title = "ใช้เวลาจากเสียงร้องในคำที่จับคู่ได้";
   }
@@ -2608,7 +2649,8 @@ function lyricsTick(){
     if (i >= 0 && el && wordWipe()) el.innerHTML = lyrics.lines[i].words.map(w => `<span class="w">${esc(w.text)}</span>`).join("");
     const box = $("lyricsBody").clientHeight;
     // บรรทัดแรก ๆ อยู่ด้านบนของกล่อง (ไม่เว้นครึ่งบนว่าง) พอเลยกลางกล่องค่อยเลื่อนให้บรรทัดที่ร้องอยู่ค้างที่ 38%
-    if (el) track.style.transform = `translateY(${Math.round(Math.min(box * 0.38 - el.offsetTop, box * 0.06 - track.children[0].offsetTop))}px)`;
+    if (el && lyrics.draft) $("lyricsBody").scrollTop = Math.max(0, el.offsetTop - box * 0.38);
+    else if (el) track.style.transform = `translateY(${Math.round(Math.min(box * 0.38 - el.offsetTop, box * 0.06 - track.children[0].offsetTop))}px)`;
   }
   // ว่างนาน (อินโทร/ช่วงดนตรี) ก่อนบรรทัดถัดไป: นับถอยหลัง ●●●● หายทีละจุดทุกวินาที
   const nx = i + 1;
@@ -2656,6 +2698,7 @@ function nudgeOffset(d){
 $("lyricsBody").addEventListener("click", (e) => {
   const el = e.target.closest(".lyric[data-i]"); if (!el || !player.song) return;
   const i = +el.dataset.i, p = player.heard();
+  if (lyrics.draft?.text) return tapDraft(i);
   if (!(p > 0)) return;
   nudgeOffset(p - 0.15 - lineTime(i));  // ช้ากว่าที่ได้ยินนิดหน่อยตามเวลาที่ใช้กดเมาส์
 });
@@ -3187,7 +3230,8 @@ function applyView(v){
   wipePref = v.wipePref;
   finishPaste(v.importResult);
   if (!player.song || v.lrc == null) return;
-  const changed = lyrics.lrc !== v.lrc || lyrics.source !== v.source || lyrics.draft?.text !== v.draft?.text;
+  const changed = lyrics.lrc !== v.lrc || lyrics.source !== v.source || lyrics.draft?.text !== v.draft?.text
+    || JSON.stringify(lyrics.draft?.anchor) !== JSON.stringify(v.draft?.anchor);
   const finderChanged = !!lyrics.finder !== !!v.finder;
   const oldQuery = lyrics.finder?.q;
   Object.assign(lyrics, {draft: v.draft, source: v.source, finder: v.finder, shift: v.shift, base: v.base, conf: v.conf,
@@ -3287,6 +3331,7 @@ function handleCmd(cmd, a){
     // Remote Shazam click: only the selection id travels; the main screen resolves
     // the verified row in its own current finder and runs the native fetch.
     if (cmd === "shazamSelect" && lyrics.finder) shazamSelect(lyrics.finder, a.id);
+    if (cmd === "lyrics" && a.line !== undefined) return tapDraft(a.line);
     if (cmd !== "lyrics" || !lyrics.lines.length) return;
     clearTimeout(nudgeOffset.t); nudgeOffset.t = setTimeout(saveOffset, 500);
     lyrics.offset = num(a.offset, -60, 60, 0); updateOffsetLabel(); lyrics.idx = -2;

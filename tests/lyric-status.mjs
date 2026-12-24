@@ -10,6 +10,7 @@ function section(start, end) {
   return page.slice(a, b);
 }
 const script = [section('function renderStatus()', '/* -'), section('function esc(t)', 'let pollTimer'),
+  section('function draftRows(', 'function setLrc('),
   section('function renderLyrics()', 'function updateOffsetLabel()')].join('\n');
 function setup(remote = false) {
   const elements = {};
