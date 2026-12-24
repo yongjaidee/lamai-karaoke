@@ -11,18 +11,26 @@ let PORT = 8765
 let BASE = "http://127.0.0.1:\(PORT)"
 
 #if LAMAI_SEARCH
-// start.sh runs one command per process. Accept either a query (recording
-// discovery) or an ASCII numeric id (connected-library lyrics file), never both.
+// start.sh runs one command per process: a query (recording discovery), an
+// ASCII numeric id (connected-library lyrics file), or a verified song URL with
+// its id (direct public-lyrics retrieval). Exactly one shape per payload.
 func shazamCommand(_ object: Any?) -> [String: String]? {
     guard let fields = object as? [String: String] else { return nil }
+    let asciiID = { (id: String) in
+        let bytes = id.utf8
+        return (1...16).contains(bytes.count) && bytes.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
+    }
     if let query = fields["query"] {
         guard fields.count == 1, !query.isEmpty, query.count <= 120 else { return nil }
         return ["query": query]
     }
+    if let url = fields["url"], let id = fields["id"] {
+        guard fields.count == 2, asciiID(id), url.utf8.count <= 4096,
+              url.hasPrefix("https://www.shazam.com/") else { return nil }
+        return ["url": url, "id": id]
+    }
     if let id = fields["id"] {
-        let ascii = id.utf8
-        guard fields.count == 1, (1...16).contains(ascii.count),
-              ascii.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else { return nil }
+        guard fields.count == 1, asciiID(id) else { return nil }
         return ["id": id]
     }
     return nil
@@ -533,7 +541,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // Selected verified row -> that row's public lyrics, nothing else: separate
     // nonpersistent WebView per fetch, the row URL used as-is (no guessed slugs).
-    private func shazamLyrics(urlString: String, songID: String, reqId: Int) {
+    fileprivate func shazamLyrics(urlString: String, songID: String, reqId: Int) {
         guard urlString.utf8.count <= 4096, let url = URL(string: urlString), ShazamNavigation(songID).permits(url) else {
             shazamReply(reqId, ["ok": false, "error": "url"]); return
         }
@@ -597,6 +605,15 @@ app.setActivationPolicy(.prohibited)
 let input = FileHandle.standardInput.readDataToEndOfFile()
 guard input.count <= 4096, let object = try? JSONSerialization.jsonObject(with: input),
       let fields = shazamCommand(object) else { exit(2) }
+if let url = fields["url"], let id = fields["id"] {
+    // Direct authorized retrieval: the verified row's public lyrics page.
+    // The same shazamLyrics path the desktop app uses (canonical + identity
+    // re-validated inside), replying as plain text on stdout.
+    DispatchQueue.main.async { delegate.shazamLyrics(urlString: url, songID: id, reqId: 1) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 21) { exit(3) }
+    app.run()
+    exit(0)
+}
 if let id = fields["id"] {
     if let text = LamaiProvider.local("shazam-\(id)") {
         FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: ["local": text]))

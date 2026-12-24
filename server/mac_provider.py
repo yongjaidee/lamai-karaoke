@@ -70,6 +70,39 @@ def shazam_id_file(root, recording_id):
         _search_slots.release()
 
 
+def shazam_lyrics(root, url, recording_id):
+    """Direct authorized retrieval: the verified row's public Shazam lyrics page.
+
+    Runs the SAME shazamLyrics WKWebView path as the desktop app (canonical
+    link, title/artist identity and nonempty text re-validated there) through
+    the built LamaiSearch helper. No pre-existing local file required.
+    """
+    if not re.fullmatch('[0-9]{1,16}', str(recording_id)):
+        return None
+    if not isinstance(url, str) or not url.startswith('https://www.shazam.com/') or len(url) > 4096:
+        return None
+    if not _search_slots.acquire(timeout=2):
+        return None
+    try:
+        helper = root / 'mac/build/LamaiSearch'
+        if not helper.exists():
+            return None
+        proc = subprocess.run([helper], input=json.dumps({'url': url, 'id': str(recording_id)}).encode(),
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=22, check=True)
+        reply = json.loads(proc.stdout)
+        if not isinstance(reply, dict) or not reply.get('ok') or str(reply.get('id')) != str(recording_id):
+            return None
+        text = reply.get('text')
+        if not isinstance(text, str) or not (0 < len(text.strip()) <= 30_000):
+            return None
+        return {'text': text.strip(), 'title': reply.get('title') or '', 'artist': reply.get('artist') or ''}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+    finally:
+        _search_slots.release()
+
+
 def shazam_search(root, query):
     """The separate WebKit process accepts keywords only. Never forward a URL to open."""
     if not _search_slots.acquire(timeout=2):

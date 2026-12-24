@@ -1051,6 +1051,7 @@ def clean_pasted_lyrics(text: str) -> str:
 class ShazamLookup(BaseModel):
     query: str | None = Field(default=None, min_length=1, max_length=120)
     id: str | None = Field(default=None, pattern=r'^[0-9]{1,16}$')
+    url: str | None = Field(default=None, min_length=1, max_length=4096)
 
 
 @app.post('/api/songs/{vid}/lyrics/shazam')
@@ -1060,8 +1061,16 @@ def shazam_request(vid: str, body: ShazamLookup, request: Request):
         raise HTTPException(403, 'Local player only')
     if not read_meta(LIBRARY / check_vid(vid)):
         raise HTTPException(404)
+    if body.url is not None:
+        # Direct authorized retrieval for one verified discovery row: its public
+        # Shazam lyrics page, through the built LamaiSearch helper.
+        reply = mac_provider.shazam_lyrics(ROOT, body.url, body.id or '')
+        if reply is None:
+            return {'ok': False, 'error': 'missing'}
+        return {'ok': True, 'id': body.id, 'text': reply['text'],
+                'title': reply['title'], 'artist': reply['artist']}
     if (body.query is None) == (body.id is None):
-        raise HTTPException(400, 'Supply either a query or a recording ID')
+        raise HTTPException(400, 'Supply a query, a recording ID, or a verified song URL')
     if body.id:
         # Connected-library file through the built LamaiSearch helper when it
         # exists; the Python file reader is the fallback when it does not.

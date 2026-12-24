@@ -64,6 +64,8 @@ function setup({ items = [], errors = [], meta = META, bridge = true, remotes = 
     REMOTE: remotes, remoteCmd: (cmd, args) => calls.remoteCmd.push([cmd, args]), pushStateSoon() {}, esc: t => String(t),
     fmt: s => String(s), loadLyrics: (...a) => calls.loadLyrics.push(a),
     showFinder() {}, displayLyrics() {}, reportImport: (request, ok) => calls.reportImport.push({ request, ok }),
+    openPaste() { calls.openPaste = (calls.openPaste || 0) + 1; },
+    cancelShazamSelection() {},
     document: { createTextNode: t => ({ t }) },
     AbortController: globalThis.AbortController, URL, setTimeout, clearTimeout,
     lyrFindCtl: null, findTimer: null, console,
@@ -268,19 +270,40 @@ test('script-launched browser uses Shazam metadata and imports only the matching
   assert.deepEqual(importPuts(calls).map(c=>JSON.parse(c.opts.body)),[{text:'local fixture',automatic:true,source:'Local'}]);
 });
 
+test('local browser import mismatch: wrong reply id leaves the row untouched', async () => {
+  const {ctx,calls} = setup({bridge:false,meta:labelUpload});
+  ctx.document.documentElement={hasAttribute:k=>k==='data-shazam-helper'};
+  const requests=[];
+  ctx.api=async (url,opts)=>{
+    if(url.endsWith('/shazam')) {
+      const body=JSON.parse(opts.body);requests.push(body);
+      if(body.query) return {ok:true,results:[{...edition('1'),local:false},{...edition('2'),local:true}]};
+      return {ok:true,id:'9',text:'local fixture'};
+    }
+    if(url.endsWith('/import')){calls.api.push({url,opts});return {found:true,plain:'local fixture',source:'Local'};}
+    return miss(url);
+  };
+  await ctx.loadLyrics();await tick();
+  assert.deepEqual(requests,[{query:'月の駅 Lúa Branca'},{id:'2'}]);  // ID-only request reached once
+  assert.equal(importPuts(calls).length,0);                          // wrong reply id rejected
+});
+
 test('browser search without a local file does not claim lyrics or auto-open a dialog', async () => {
   const {ctx,calls,$} = setup({bridge:false,meta:labelUpload});
   ctx.document.documentElement={hasAttribute:k=>k==='data-shazam-helper'};
   let pastes=0; ctx.openPaste=()=>pastes++;
   ctx.api=async (url,opts)=>{
     calls.api.push({url,opts});
-    if(url.endsWith('/shazam')) return {ok:true,results:[{...edition('1'),local:false}]};
+    const body=opts ? JSON.parse(opts.body) : {};
+    if(url.endsWith('/shazam')) return body.query ? {ok:true,results:[{...edition('1'),local:false}]} : {ok:false,error:'missing'};
     return miss(url);
   };
   await ctx.loadLyrics();await tick();assert.equal(ctx.lyrics.match?.selected,'1');
   assert.equal(pastes,0); assert.equal(importPuts(calls).length,0);
   await ctx.findLyrics('',true);await tick();assert.match($('lyrCands').innerHTML,/วางเนื้อเพลง/);
-  ctx.shazamSelect(ctx.lyrics.finder,'1');assert.equal(pastes,1);
+  ctx.shazamSelect(ctx.lyrics.finder,'1');
+  await new Promise(r=>setTimeout(r,10));
+  assert.equal(pastes,1);
 });
 
 test('an ID-only library pin filters verified suggestions without substituting another edition', async () => {
