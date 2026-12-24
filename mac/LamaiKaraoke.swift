@@ -347,7 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // MARK: - Shazam last-resort song discovery (native WKWebView)
     //
-    // Used only when LRCLIB/Siamzone return no lyric result. Two commands, each
+    // Also searched explicitly from the unified finder. Two commands, each
     // in a SEPARATE nonpersistent WebView (no player bridge, no microphone, no
     // autoplay, no cookies): "search" runs Shazam's public "Search for music"
     // field and returns matching song records (title/artist/id/url — metadata
@@ -418,10 +418,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     private func shazamReply(_ reqId: Int, _ dict: [String: Any]) {
+        #if LAMAI_SEARCH
+        // The command-line process has no player WebView or HTTP listener.
+        guard let data = try? JSONSerialization.data(withJSONObject: dict) else { exit(1) }
+        FileHandle.standardOutput.write(data)
+        exit(0)
+        #else
         guard web.url?.scheme == "http", web.url?.host == "127.0.0.1", web.url?.port == PORT,
               let data = try? JSONSerialization.data(withJSONObject: dict),
               let json = String(data: data, encoding: .utf8) else { return }
         web.evaluateJavaScript("window.__lamaiShazamReply&&window.__lamaiShazamReply(\(reqId),\(json))", completionHandler: nil)
+        #endif
     }
 
     private func shazamJS(_ view: WKWebView, _ js: String, _ done: @escaping (String?) -> Void) {
@@ -431,7 +438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
     }
 
-    private func shazamSearch(query raw: String, reqId: Int) {
+    fileprivate func shazamSearch(query raw: String, reqId: Int) {
         let query = String(raw.prefix(200)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { shazamReply(reqId, ["ok": false, "error": "empty"]); return }
         let view = shazamMakeWeb()   // separate WebView per search: independent, no shared state
@@ -564,6 +571,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
+#if LAMAI_SEARCH
+// start.sh: one metadata search on stdin, one JSON response, no app window.
+app.setActivationPolicy(.prohibited)
+let input = FileHandle.standardInput.readDataToEndOfFile()
+guard input.count <= 4096, let fields = try? JSONDecoder().decode([String:String].self, from: input),
+      fields.count == 1, let query = fields["query"], !query.isEmpty, query.count <= 120 else { exit(2) }
+DispatchQueue.main.async { delegate.shazamSearch(query: query, reqId: 1) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 21) { exit(3) }
+#else
 app.delegate = delegate
 app.setActivationPolicy(.regular)
+#endif
 app.run()

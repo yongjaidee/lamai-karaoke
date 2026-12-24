@@ -102,7 +102,8 @@ async def only_trusted_clients(request: Request, call_next):
                                                        "img-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'")
     elif path in ('/', '/index.html'):
         page = (STATIC / 'index.html').read_text('utf-8')
-        response = HTMLResponse(page.replace('<html lang="th">', '<html lang="th" data-local>', 1) if local else page)
+        helper = ' data-shazam-helper' if local and mac_provider.shazam_enabled() else ''
+        response = HTMLResponse(page.replace('<html lang="th">', f'<html lang="th" data-local{helper}>', 1) if local else page)
     else:
         response = await call_next(request)
     response.headers['X-Frame-Options'] = 'DENY'
@@ -1047,16 +1048,39 @@ def clean_pasted_lyrics(text: str) -> str:
     return text
 
 
+class ShazamLookup(BaseModel):
+    query: str | None = Field(default=None, min_length=1, max_length=120)
+    id: str | None = Field(default=None, pattern=r'^[0-9]{1,16}$')
+
+
+@app.post('/api/songs/{vid}/lyrics/shazam')
+def shazam_request(vid: str, body: ShazamLookup, request: Request):
+    if not (local_admin(request) and same_origin(request) and request.headers.get('sec-fetch-site') == 'same-origin'
+            and mac_provider.shazam_enabled()):
+        raise HTTPException(403, 'Local player only')
+    if not read_meta(LIBRARY / check_vid(vid)):
+        raise HTTPException(404)
+    if (body.query is None) == (body.id is None):
+        raise HTTPException(400, 'Supply either a query or a recording ID')
+    if body.id:
+        text = mac_provider.recording_file(LIBRARY, body.id)
+        return {'ok': True, 'id': body.id, 'text': text} if text else {'ok': False, 'error': 'missing'}
+    query = (body.query or '').strip()
+    if not query or not query.isprintable():
+        raise HTTPException(400, 'Invalid search')
+    return mac_provider.shazam_search(ROOT, query)
+
+
 class PastedLyrics(BaseModel):
     text: str = Field(min_length=1, max_length=30000)
-    # Bounded import source: user paste (default) or the native Shazam fallback.
-    source: Literal["Manual", "Shazam"] = "Manual"
+    # Only the main player may label imports from the desktop or local helper.
+    source: Literal["Manual", "Shazam", "Local"] = "Manual"
     automatic: bool = False  # playback may fill a miss, never replace a choice
 
 
 @app.put("/api/songs/{vid}/lyrics/import")
 def import_request(vid: str, body: PastedLyrics, request: Request):
-    if body.source == "Shazam" and not local_admin(request):
+    if body.source != "Manual" and not local_admin(request):
         raise HTTPException(403, "Mac only")
     return import_lyrics(vid, body)
 

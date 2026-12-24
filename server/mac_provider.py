@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import stat
 import subprocess
 import threading
 import unicodedata
@@ -10,6 +11,66 @@ from urllib.parse import urlencode
 from . import lyric_search as lookup
 
 _slot = threading.BoundedSemaphore(1)
+_search_slots = threading.BoundedSemaphore(2)
+
+
+def shazam_enabled():
+    return os.environ.get('LAMAI_MAC_HELPER') == '1' and os.environ.get('LAMAI_SHAZAM_SEARCH') == '1'
+
+
+def recording_file(library, recording_id, *, check_only=False):
+    """Read only regular, user-supplied files under library/lyrics; no symlinks."""
+    if not re.fullmatch('[0-9]{1,16}', recording_id):
+        return None
+    try:
+        folder = os.open(library / 'lyrics', os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        for ext in ('lrc', 'txt'):
+            try:
+                fd = os.open(f'shazam-{recording_id}.{ext}', os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDONLY, dir_fd=folder)
+                with os.fdopen(fd, 'rb') as stream:
+                    info = os.fstat(fd)
+                    if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 120_000:
+                        continue
+                    if check_only:
+                        return True
+                    text = stream.read(120_001).decode('utf-8-sig').strip()
+                    if 0 < len(text) <= 30_000:
+                        return text
+            except (OSError, UnicodeError):
+                continue
+    finally:
+        os.close(folder)
+    return None
+
+
+def shazam_search(root, query):
+    """The separate WebKit process accepts keywords only. Never forward a URL to open."""
+    if not _search_slots.acquire(timeout=2):
+        return {'ok': False, 'error': 'busy'}
+    try:
+        proc = subprocess.run([root / 'mac/build/LamaiSearch'], input=json.dumps({'query':query}).encode(),
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=22, check=True)
+        reply = json.loads(proc.stdout)
+        if not isinstance(reply, dict) or not reply.get('ok') or not isinstance(reply.get('results'), list):
+            return {'ok': False, 'error': 'unavailable'}
+        results, seen = [], set()
+        for row in reply['results'][:8]:
+            if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k].strip() for k in ('url','title','artist')):
+                continue
+            match = re.fullmatch(r'https://www\.shazam\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?song/([0-9]{1,16})/[^/?#\s]+/?(?:[?#]\S*)?', row['url'])
+            if not match or match[1] in seen or len(row['url']) > 4096 or max(len(row['title']),len(row['artist'])) > 512:
+                continue
+            seen.add(match[1])
+            results.append(dict(id=match[1], url=row['url'], title=row['title'], artist=row['artist'],
+                                local=bool(recording_file(root/'library', match[1], check_only=True))))
+        return {'ok': True, 'results': results}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {'ok': False, 'error': 'unavailable'}
+    finally:
+        _search_slots.release()
 
 
 def _credit(text):

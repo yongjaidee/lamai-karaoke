@@ -80,19 +80,38 @@ function reply(ctx, reqId, payload) {
   ctx.window.__lamaiShazamReply(reqId, payload);
 }
 
-test('a provider hit means ZERO Shazam calls and no WebView work', async () => {
-  const { ctx, calls } = setup({ items: [{ id: 1, track: 't', artist: 'a', source: 'LRCLIB' }] });
-  await ctx.findLyrics('');
-  await new Promise(r => setTimeout(r, 5));
-  assert.equal(calls.postMessage.length, 0);
-  assert.equal(ctx.lyrics.finder.discovery, undefined);
+test('a primary playback hit needs no Shazam; manual search still offers all three', async () => {
+  const items = [{id:1, track:'t',artist:'a',source:'LRCLIB'}, {id:'sz:9',track:'t',artist:'a',source:'Siamzone'}];
+  const {ctx,calls,$} = setup({apiImpl:async url => url.endsWith('/lyrics') ?
+    {found:true,plain:'fixture',source:'LRCLIB'} : {items,query:'default',hasMatch:true}});
+  await ctx.loadLyrics();
+  assert.equal(calls.postMessage.length,0);
+  await ctx.findLyrics('',true);
+  assert.equal(calls.postMessage.length,1);
+  reply(ctx,calls.postMessage[0].reqId,{ok:true,results:[HIT]}); await tick();
+  for(const label of ['LRCLIB','Siamzone','Shazam']) assert.ok($('lyrCands').innerHTML.includes(label));
+  assert.equal(calls.postMessage.length,1); // no automatic import in the finder
+  assert.ok(!html.includes('#lyricsFind[data-match'));
 });
 
-test('one provider failing while the other has results still means ZERO Shazam calls', async () => {
-  const { ctx, calls } = setup({ items: [{ id: 'sz:9', track: 't', artist: 'a', source: 'Siamzone' }], errors: ['LRCLIB'] });
-  await ctx.findLyrics('');
-  await new Promise(r => setTimeout(r, 5));
-  assert.equal(calls.postMessage.length, 0);
+test('finder offers manual corrections even if the upload lacks artist credits', async () => {
+  const {ctx,calls,$}=setup({meta:{title:'月の駅'},items:[]});
+  await ctx.findLyrics('',true);
+  const msg=calls.postMessage[0]; assert.equal(msg.query,'月の駅');
+  reply(ctx,msg.reqId,{ok:true,results:[edition('71')]}); await tick();
+  assert.match($('lyrCands').innerHTML,/data-shazam="71"/);
+  assert.doesNotMatch($('lyrCands').innerHTML,/aria-current="true"/);
+  assert.equal(calls.postMessage.length,1);
+});
+
+test('manual search uses edited keywords and can correct the original artist', async () => {
+  const {ctx,calls,$}=setup({items:[{id:'sz:9',track:'t',artist:'a',source:'Siamzone'}],errors:['LRCLIB']});
+  await ctx.findLyrics('月の駅 Lúa Branca');
+  const msg=calls.postMessage[0]; assert.equal(msg?.query,'月の駅 Lúa Branca');
+  reply(ctx,msg.reqId,{ok:true,results:[edition('71')]}); await tick();
+  assert.match($('lyrCands').innerHTML,/data-shazam="71"/);
+  assert.match($('lyrCands').innerHTML,/data-id="sz:9"/);
+  assert.equal(calls.postMessage.length,1);
 });
 
 test('Heart is Home: unrelated suggestions stay selectable but do not suppress Shazam', async () => {
@@ -199,22 +218,69 @@ test('query change during playback discovery prevents even a late automatic lyri
   assert.equal(ctx.lyrics.finder.discovery.results[0].id,'71');
 });
 
-test('distinct exact editions require a choice; the cached second edition can be selected manually', async () => {
+test('playback picks the best verified edition, then search can replace it with another', async () => {
   const {ctx,calls,$} = playback();
   await ctx.loadLyrics();
   reply(ctx,calls.postMessage[0].reqId,{ok:true,results:[edition('71'),edition('72'),edition('71')]});
   await tick();
-  assert.equal(calls.postMessage.length,1);
-  assert.equal(ctx.lyrics.match.selected,undefined);
+  assert.equal(calls.postMessage[1]?.id,'71');
+  reply(ctx,calls.postMessage[1].reqId,{ok:true,...edition('71'),text:'automatic fixture'});
+  await tick();
+  assert.equal(importPuts(calls).length,1);
   await ctx.findLyrics('',true);
-  assert.equal(calls.postMessage.length,1);
+  assert.equal(calls.postMessage[2].cmd,'search');
+  reply(ctx,calls.postMessage[2].reqId,{ok:true,results:[edition('71'),edition('72')]}); await tick();
   assert.match($('lyrCands').innerHTML,/data-shazam="71"[\s\S]*data-shazam="72"/);
   assert.doesNotMatch($('lyrCands').innerHTML,/aria-current="true"/);
   ctx.handleCmd('shazamSelect',{song:'v1',id:'72'});
-  assert.equal(calls.postMessage[1].id,'72');
-  reply(ctx,calls.postMessage[1].reqId,{ok:true,...edition('72'),text:'synthetic choice'});
+  assert.equal(calls.postMessage[3].id,'72');
+  reply(ctx,calls.postMessage[3].reqId,{ok:true,...edition('72'),text:'synthetic choice'});
   await tick();
-  assert.equal(importPuts(calls).length,1);
+  assert.deepEqual(importPuts(calls).map(c=>JSON.parse(c.opts.body).text),['automatic fixture','synthetic choice']);
+});
+
+test('a provider outage cannot hide a better full-title match behind a shorter one', async () => {
+  const {ctx,calls} = setup({apiImpl: async()=>({found:false,errors:['LRCLIB']})});
+  await ctx.loadLyrics();
+  assert.equal(calls.postMessage[0]?.cmd,'search');
+  const short = {...HIT,title:META.track,id:'312',url:'https://www.shazam.com/song/312/short'};
+  reply(ctx,calls.postMessage[0].reqId,{ok:true,results:[{...HIT,artist:'Wrong'},short,HIT]});await tick();
+  assert.equal(calls.postMessage[1]?.id,HIT.id);
+  reply(ctx,calls.postMessage[1].reqId,{ok:false});
+});
+
+test('script-launched browser uses Shazam metadata and imports only the matching local file', async () => {
+  const {ctx,calls} = setup({bridge:false,meta:labelUpload});
+  ctx.document.documentElement={hasAttribute:k=>k==='data-shazam-helper'};
+  const requests=[];
+  ctx.api=async (url,opts)=>{
+    if(url.endsWith('/shazam')) {
+      const body=JSON.parse(opts.body);requests.push(body);
+      if(body.query) return {ok:true,results:[{...edition('1'),local:false},{...edition('2'),local:true}]};
+      return {ok:true,id:body.id,text:'local fixture'};
+    }
+    if(url.endsWith('/import')){calls.api.push({url,opts});return {found:true,plain:'local fixture',source:'Local'};}
+    return miss(url);
+  };
+  await ctx.loadLyrics();await tick();
+  assert.deepEqual(requests,[{query:'月の駅 Lúa Branca'},{id:'2'}]);
+  assert.equal(calls.postMessage.length,0);
+  assert.deepEqual(importPuts(calls).map(c=>JSON.parse(c.opts.body)),[{text:'local fixture',automatic:true,source:'Local'}]);
+});
+
+test('browser search without a local file does not claim lyrics or auto-open a dialog', async () => {
+  const {ctx,calls,$} = setup({bridge:false,meta:labelUpload});
+  ctx.document.documentElement={hasAttribute:k=>k==='data-shazam-helper'};
+  let pastes=0; ctx.openPaste=()=>pastes++;
+  ctx.api=async (url,opts)=>{
+    calls.api.push({url,opts});
+    if(url.endsWith('/shazam')) return {ok:true,results:[{...edition('1'),local:false}]};
+    return miss(url);
+  };
+  await ctx.loadLyrics();await tick();assert.equal(ctx.lyrics.match?.selected,'1');
+  assert.equal(pastes,0); assert.equal(importPuts(calls).length,0);
+  await ctx.findLyrics('',true);await tick();assert.match($('lyrCands').innerHTML,/วางเนื้อเพลง/);
+  ctx.shazamSelect(ctx.lyrics.finder,'1');assert.equal(pastes,1);
 });
 
 test('an ID-only library pin filters verified suggestions without substituting another edition', async () => {
@@ -283,13 +349,15 @@ test('closing the finder does not strand the auto-import of a cached recording',
   reply(ctx,calls.postMessage[0].reqId,{ok:true,...popHit,text:'test'});
   await new Promise(r=>setImmediate(r));
   assert.equal(calls.reportImport.length,1);          // the playback auto-import completed on its own
-  await ctx.findLyrics('',true);                       // reopening uses the cached pin; not busy
+  await ctx.findLyrics('',true);                       // manual search can replace the pin
+  assert.equal(calls.postMessage.at(-1).cmd,'search');
+  reply(ctx,calls.postMessage.at(-1).reqId,{ok:true,results:[popHit]}); await tick();
   assert.equal(ctx.lyrics.finder.discovery.loadingId,undefined);
   assert.equal(ctx.lyrics.finder.discovery.selected,popHit.id);
 });
 
-test('no automatic lookup on saved lyrics, server errors or missing bridge; a late result cannot tag another video', async () => {
-  for(const r of [{found:true,plain:'saved'},{found:false,lrc:'saved'},{found:false,errors:['LRCLIB']}]) {
+test('no automatic lookup on saved lyrics or missing bridge; a late result cannot tag another video', async () => {
+  for(const r of [{found:true,plain:'saved'},{found:false,lrc:'saved'}]) {
     const {ctx,calls}=setup({apiImpl:async()=>r}); await ctx.loadLyrics(); assert.equal(calls.postMessage.length,0);
   }
   const web=setup({bridge:false,apiImpl:miss}); await web.ctx.loadLyrics(); assert.equal(web.calls.postMessage.length,0);

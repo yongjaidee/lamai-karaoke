@@ -57,6 +57,15 @@ class TestLyrics(TestCase):
         self.lr.return_value = [ROW]
         self.assertTrue(app.lyrics(self.vid)["found"])
 
+    def test_both_primary_catalogs_are_searched_even_without_thai_script(self):
+        app.write_meta(self.path, dict(title='Window Nine', channel='Neon Finch - Topic', duration=200))
+        for action in (app.lyrics, app.lyrics_candidates):
+            self.lr.reset_mock()
+            self.sz.reset_mock()
+            action(self.vid)
+            self.assertTrue(self.lr.called)
+            self.assertIn('Neon Finch', [call.args[0] for call in self.sz.call_args_list])
+
     def test_siamzone_manual_and_automatic(self):
         self.sz.return_value = [dict(ROW, id="sz:12", plainLyrics="")]
         page = ('<meta property="og:title" content="เนื้อเพลง เพลงตัวอย่าง - บอดี้สแลม">'

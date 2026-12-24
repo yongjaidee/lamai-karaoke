@@ -205,17 +205,19 @@ def search(meta, q="", words=(), *, learned=None):
     artists = [meta.get("artist")]
     if len(names) > 1:
         artists.extend(names[:2])
+    elif not meta.get("artist"):
+        # Siamzone catalogs are indexed by artist, including Latin-script names.
+        artists.append(re.sub(r"(?i)\s+- Topic$", "", meta.get("channel") or "") or next(iter(names), ""))
     artists.extend(name for name in ALIASES if name in compact(meta.get("title")) and len(name) >= 5)
     if q:
         artists = [q, *q.split()[:1], *q.split()[-1:], *artists]
         artists.sort(key=lambda x: not x or compact(x) not in compact(q))
-    thai = any(THAI.search(x or "") for x in [q, *names, meta.get("track"), meta.get("artist")])
     candidates = []
     for name in artists:
         if not name:
             continue
         name = artist_name(re.split(r"(?i)\s+(?:ft|feat)\.?\s+|,| & ", name)[0], aliases)
-        if (thai or THAI.search(name)) and 1 < len(name) <= 60 and name not in candidates:
+        if 1 < len(name) <= 60 and name not in candidates:
             candidates.append(name)
     candidates.sort(key=lambda x: x not in aliases.values())
     for name in candidates[:3]:

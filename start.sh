@@ -9,15 +9,16 @@ command -v ffmpeg >/dev/null || { echo "ต้องติดตั้ง ffmpeg
 PORT=${PORT:-8765}
 uv sync -q || exit 1
 
-# A short-lived child handles each eligible Mac lookup. No Dock app or second server.
+# Short-lived children, no Dock app or second server. Publish only successful builds.
 prepare_provider() {
-  local src=mac/LamaiProvider.swift bin=mac/build/LamaiProvider staging
+  local src=$1 bin=mac/build/$2 staging
+  shift 2
   [[ $OSTYPE == darwin* && -f $src ]] || return 1
   [[ -x $bin && ! -L $bin && $bin -nt $src ]] && return 0
   xcode-select -p >/dev/null 2>&1 && command -v swiftc >/dev/null || return 1
   mkdir -p mac/build || return 1
   staging=$(mktemp -d mac/build/provider.XXXXXXXX) || return 1
-  if swiftc -O -swift-version 5 -parse-as-library "$src" -o "$staging/helper" &&
+  if swiftc -O -swift-version 5 "$@" "$src" -o "$staging/helper" &&
      mv -f "$staging/helper" "$bin"; then
     rmdir "$staging"
     return 0
@@ -27,10 +28,19 @@ prepare_provider() {
   return 1
 }
 export LAMAI_MAC_HELPER=${LAMAI_MAC_HELPER:-1}
+export LAMAI_SHAZAM_SEARCH=0
 case $LAMAI_MAC_HELPER in
   1|local)
-    if prepare_provider; then
+    if prepare_provider mac/LamaiProvider.swift LamaiProvider -parse-as-library; then
       echo "Mac lyrics helper ready ($LAMAI_MAC_HELPER)"
+      if [[ $LAMAI_MAC_HELPER == 1 ]]; then
+        if prepare_provider mac/LamaiKaraoke.swift LamaiSearch -D LAMAI_SEARCH -framework Cocoa -framework WebKit -framework ServiceManagement; then
+          export LAMAI_SHAZAM_SEARCH=1
+          echo "Shazam recording search ready (local lyrics)"
+        else
+          echo "Shazam search unavailable; other providers remain enabled." >&2
+        fi
+      fi
     else
       echo "Mac lyrics helper unavailable; continuing with standard providers." >&2
       export LAMAI_MAC_HELPER=0
