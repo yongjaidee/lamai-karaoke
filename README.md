@@ -93,6 +93,14 @@ Or update yt-dlp only: `cd ~/lamai-karaoke && uv lock --upgrade-package yt-dlp &
 cd ~/lamai-karaoke && ./start.sh      # opens http://localhost:8765
 ```
 
+### Optional Mac lyrics helper / ตัวช่วยเนื้อเพลงบน Mac
+
+`./start.sh` builds `mac/build/LamaiProvider` with the Xcode Command Line Tools on first use or after the Swift source changes. It runs only on demand for local browser playback, then exits. There is no extra port, Dock app, API key or login. A build failure leaves standard playback available.
+
+- Saved lyrics and confident LRCLIB/Siamzone matches win. After a miss, Lamai looks for your UTF-8 `library/lyrics/<video-id>.lrc` or `.txt` (in that order). Create that folder if needed. Use lyrics you are authorized to import. The player labels these **Local** and can align plain text with Whisper. Imported words are cached; changing the file will not overwrite a saved choice.
+- On a clean miss without a file, the helper sends the title and artist or a pinned recording ID to Apple's [iTunes catalog](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/Searching.html) for metadata. A single matching release enables a more specific [LRCLIB](https://lrclib.net/docs) lookup by album and duration. Ambiguous results leave the normal fallback intact. This is not a Shazam lyric download. Paired clients cannot invoke the helper directly, but can see lyrics shared by the main screen.
+- `LAMAI_MAC_HELPER=local ./start.sh` limits the helper to files. `LAMAI_MAC_HELPER=0 ./start.sh` disables it. Neither setting disables the existing network providers.
+
 ### Manual install (developers)
 
 ```bash

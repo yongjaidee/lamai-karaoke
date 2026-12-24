@@ -36,6 +36,17 @@ class TestLyrics(TestCase):
         self.assertEqual(app.lyrics(self.vid)["id"], 1)
         self.assertEqual(len(app.lyrics_candidates(self.vid)["items"]), 2)
 
+    def test_unrelated_suggestions_do_not_count_as_a_lyric_match(self):
+        app.write_meta(self.path, {"title": "กี่ฤดู (Heart Is Home) - Earth Patravee [Official MV]",
+                                   "artist": "", "track": "", "channel": "EarthPatravee", "duration": 256})
+        self.lr.return_value = [dict(ROW, id=2, trackName="กี่ฤดู (feat. ตูน BODYSLAM)", artistName="Taitosmith", duration=379),
+                                dict(ROW, id=3, trackName="Timehop", artistName="Earth Patravee", duration=266)]
+        results = app.lyrics_candidates(self.vid)
+        self.assertEqual(len(results["items"]), 2)
+        self.assertIs(results.get("hasMatch"), False)
+        self.lr.return_value.append(dict(ROW, trackName="กี่ฤดู (Heart is Home)", artistName="Earth Patravee"))
+        self.assertIs(app.lyrics_candidates(self.vid).get("hasMatch"), True)
+
     def test_misses_retry_and_provider_failure(self):
         self.cache.write_text('{"found":false}')
         self.lr.side_effect = TimeoutError()
@@ -197,6 +208,44 @@ class TestLyrics(TestCase):
         saved = app.lyrics(self.vid)
         self.assertEqual(saved["source"], "Manual")
         self.assertEqual(len(app.parse_lrc(saved["lrc"])), len(LINES))
+        self.lr.assert_not_called()
+        self.sz.assert_not_called()
+
+    def test_remote_cannot_label_paste_as_shazam(self):
+        req = app.Request({"type": "http", "scheme": "http", "client": ("192.168.0.2", 5000),
+                           "path": "/", "headers": [(b"host", b"192.168.0.3:8765")]})
+        app.import_request(self.vid, app.PastedLyrics(text="original"), req)
+        with self.assertRaises(app.HTTPException) as error:
+            app.import_request(self.vid, app.PastedLyrics(text="replacement", source="Shazam"), req)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(app.lyrics(self.vid)["plain"], "original")
+
+    def test_late_playback_import_cannot_replace_existing_words(self):
+        auto = app.PastedLyrics(text='automatic fixture', source='Shazam', automatic=True)
+        self.assertEqual(app.import_lyrics(self.vid, auto)['source'], 'Shazam')
+        for saved in ({'source': 'Manual', 'plain': 'new paste'},
+                      {'source': 'LRCLIB', 'lrc': '[00:01]new choice'}):
+            with self.subTest(source=saved['source']):
+                app.save_lyrics(self.cache, saved)
+                with self.assertRaises(app.HTTPException) as error:
+                    app.import_lyrics(self.vid, auto)
+                self.assertEqual(error.exception.status_code, 409)
+                self.assertEqual(app.lyrics(self.vid), saved)
+        chosen = app.PastedLyrics(text='selected fixture', source='Shazam')
+        self.assertEqual(app.import_lyrics(self.vid, chosen)['plain'], chosen.text)
+
+    def test_shazam_source_survives_preview_sync_and_reload(self):
+        self.words()
+        body = app.PastedLyrics(text="\n".join(LINES), source="Shazam")
+        draft = app.import_lyrics(self.vid, body)
+        self.assertEqual(draft["source"], "Shazam")
+        self.assertEqual(app.preview_sync(draft, WORDS)["source"], "Shazam")
+        result = app.lyrics_sync(self.vid, fallback=True)
+        self.assertEqual(result["state"], "done")
+        self.assertEqual(result["lyrics"]["source"], "Shazam")
+        saved = app.lyrics(self.vid)
+        self.assertEqual(saved["source"], "Shazam")
+        self.assertEqual(len(saved["aligned"]["starts"]), len(LINES))
         self.lr.assert_not_called()
         self.sz.assert_not_called()
 

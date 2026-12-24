@@ -94,7 +94,8 @@ def queries(meta):
 
 
 def get(url):
-    with urlopen(Request(url, headers={"User-Agent": "lamai-karaoke/0.1"}), timeout=6) as r:
+    agent = 'lamai-karaoke/0.1 (https://github.com/yongjaidee/lamai-karaoke)' if url.startswith('https://lrclib.net/') else 'lamai-karaoke/0.1'
+    with urlopen(Request(url, headers={"User-Agent": agent}), timeout=6) as r:
         return r.read(3_000_000).decode("utf-8")
 
 

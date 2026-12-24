@@ -208,6 +208,8 @@ body.big .lyrics-track.linemode .lyric.now{color:#ff5c8a}
 .lyrics-body.finding{overflow:auto;mask-image:none;-webkit-mask-image:none;padding:14px 16px}
 .lyrics-head:has(#lyricsBack:not([hidden])) > :not(b,#lyricsBack,#pasteOpen,#googleLyrics){display:none}
 .lyrics-head #lyricsBack{color:var(--accent);font-weight:600}
+#lyricsFind[data-match="Shazam"]::after{content:" · Shazam";color:var(--accent)}
+.lyr-cand[aria-current="true"]{border-color:var(--accent)}
 .lyr-find{display:grid;gap:10px}
 .lyr-find p{margin:0;font-size:13px;color:var(--dim)}
 .lyr-find form{display:flex;gap:6px}
@@ -1423,6 +1425,9 @@ function renderStatus(){
   if (s.speed && s.stage === "separating") parts.push(`เร็วกว่าเวลาจริง ${s.speed.toFixed(1)}×`);
   if (s.model_error) parts.push(`<span class="err">${esc(s.model_error)}</span>`);
   if (REMOTE && hub.state?.needsTap) parts.push('<span class="warn">จอหลักต้องแตะหน้าจอหนึ่งครั้งเพื่อเปิดเสียง</span>');
+  if (player.song && lyrics.source && (lyrics.lines.length || lyrics.draft?.text?.trim())) {
+    parts.push(`<span class="lyric-provider"><span>เนื้อเพลง</span>: ${esc(lyrics.source)}</span>`);
+  }
   el.innerHTML = parts.join("<span aria-hidden=true>·</span>");
   const ch = document.querySelector(".ch[data-id=chorus]");
   if (ch) ch.hidden = s.has_chorus === false;  // โมเดลที่ใช้ไม่ได้แยกคอรัส: ไม่ต้องมีช่องเปล่า
@@ -1819,7 +1824,7 @@ const lyrics = {
   act: null, actFps: 20, actFor: null, actTimer: null, base: null, conf: null, shift: 0, sync: null, syncState: null, syncTimer: null,
   reset(){
     clearTimeout(nudgeOffset.t); nudgeOffset.t = null; clearTimeout(findTimer); lyrFindCtl?.abort();
-    closePaste(); this.importResult = null;
+    closePaste(); this.importResult = null; clearShazamMatch();
     lastNudge = -Infinity; this.lrc = null; this.finder = null; this.draft = null; this.source = ""; $("lyricSource").textContent = "";
     showFinder(false);
     $("lyricsBody").classList.remove("finding");
@@ -2062,7 +2067,9 @@ async function pollDraft(song, draft, retryWithVocals, since = 0){
       // A first play can finish the initial lookup before vocals are available.
       try {
         const retry = await api(`/api/songs/${song.id}/lyrics`);
-        if (retry.found) result.lyrics = retry;
+        if (retry.found && player.song === song && lyrics.draft === draft) {
+          clearShazamMatch(); result.lyrics = retry;
+        }
       } catch { /* keep the local transcript */ }
       if (player.song !== song || lyrics.draft !== draft) return;
     }
@@ -2187,6 +2194,7 @@ async function loadLyrics(q, id, pasted){
   const s = player.song; if (!s) return;
   if (REMOTE) return pasted ? remoteCmd("importLyrics", {song: s.id, ...pasted}) : remoteCmd("selectLyrics", {song: s.id, id});
   if (lyrics.pending === s) { if (pasted) reportImport(pasted.request, false); return; }
+  if (pasted || q || id != null) cancelShazamSelection();
   lyrics.pending = s;
   if (lyrics.finder) {
     lyrics.finder.selecting = true;
@@ -2196,14 +2204,19 @@ async function loadLyrics(q, id, pasted){
   try {
     const url = `/api/songs/${s.id}/lyrics` + (id != null ? `?id=${encodeURIComponent(id)}` : q ? `?q=${encodeURIComponent(q)}` : "");
     const r = pasted ? await api(`/api/songs/${s.id}/lyrics/import`, {
-      method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: pasted.text})
+      method: "PUT", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({text: pasted.text, source: pasted.source || "Manual", automatic: pasted.automatic})
     }) : await api(url);
     if (player.song !== s) return;
     if (id != null && !r.lrc && !r.plain) throw new Error("Empty lyric selection");
     if (pasted) reportImport(pasted.request, true);
     lyrics.finder = null;
     showFinder(false);
+    clearShazamMatch();
     displayLyrics(s, r);
+    // Discover the recording in parallel with local timing, never delay the words.
+    if (!pasted && !q && id == null && r.found === false && !r.lrc && !r.plain && !r.errors?.length)
+      shazamStart(null, s);
   } catch {
     if (player.song !== s) return;
     if (pasted) {
@@ -2259,46 +2272,269 @@ document.addEventListener("keydown", e => {
   e.preventDefault(); closeFinder();
 });
 $("lyrQ").oninput = e => {
+  // Cancel before the search debounce, even if the user changes the text back.
+  if (REMOTE) remoteCmd("editLyricsQuery", {song: player.song?.id});
+  else cancelShazamSelection();
   clearTimeout(findTimer);
   findTimer = setTimeout(() => findLyrics(e.target.value.trim()), 500);
 };
 $("lyrForm").onsubmit = e => { e.preventDefault(); clearTimeout(findTimer); findLyrics($("lyrQ").value.trim()); };
+// === shazam-discovery-start ===
+// Only search after both providers miss. Only fetch words for the selected recording.
+const SHAZAM_TIMEOUT_MS = 20000;
+const SHAZAM_MAX_QUERY = 120;
+let shazamReqSeq = 0;
+const shazamPending = {};
+function shazamBridge(){ try { return window.webkit?.messageHandlers?.shazamSearch || null; } catch { return null; } }
+// The native app calls this with the search result for a given request id.
+window.__lamaiShazamReply = function (reqId, payload) {
+  const done = shazamPending[reqId];
+  if (done) { delete shazamPending[reqId]; done(payload); }
+};
+function shazamNorm(s){ return String(s || "").normalize("NFC").toLowerCase().replace(/[\s\u200b\ufeff()[\]"'.,!?_|\-–—·]+/g, ""); }
+function shazamAlias(name){
+  if (/^(?:ป๊อ[ปบ]ปองกูล(?:สืบซึ้ง)?|poppongkool)$/.test(shazamNorm(name))) return "Pop Pongkool";
+  return "";
+}
+// Require both credits; keep the original spelling and marks in the search query.
+function shazamRecording(m){
+  // Remove only presentation tags. Live, remix, cover and subtitle credits matter.
+  let title = (m?.title || "").replace(/(?:[\[(【「]\s*|\s+[-–—]\s+)official\s+(?:m\/?v|(?:music |lyric )?video|audio|visualizer)\s*[\])】」]?\s*$/i, "").trim();
+  const track = m?.track?.trim(), credit = m?.artist?.trim();
+  let artist = (credit || m?.channel || "").replace(/\s+- Topic$/i, "").trim();
+  const parts = title.split(/\s*[-–—:]\s+|\s+[-–—]\s*/);
+  const version = /(?:[\[(【「][^\])】」]*?|\s+[-–—]\s+(?:\d{4}\s+)?)\b(?:live|cover|remix|acoustic|instrumental|karaoke|remaster(?:ed)?)\b/i;
+  const unknown = {title:"", artist:""};
+  const trackPos = track ? parts.findIndex(p => shazamNorm(p) === shazamNorm(track)) : -1;
+  if (version.test(title) && !(version.test(track || "") && (trackPos >= 0 || shazamNorm(title) === shazamNorm(track)))) return unknown;
+  if (track && credit) {
+    // A bilingual display title may expand the same track, but not replace it.
+    const subtitle = parts.find(p => /\([^()]+\)$/.test(p) && shazamNorm(p.replace(/\([^()]+\)$/, "")) === shazamNorm(track));
+    title = subtitle || track;
+  } else if (parts.length === 2) {
+    if (track) return trackPos < 0 ? unknown : {title:track, artist:shazamAlias(parts[1-trackPos]) || parts[1-trackPos]};
+    let pos = parts.findIndex(p => shazamNorm(shazamAlias(p) || p) === shazamNorm(shazamAlias(artist) || artist));
+    if (pos < 0 && !credit) pos = parts.findIndex(shazamAlias);
+    if (pos < 0) return credit ? unknown : {title:parts[0], artist:parts[1], reversible:true};
+    artist = parts[pos]; title = parts[1-pos];
+  } else if (parts.length > 2) return unknown;
+  else title = track || title;
+  return {title, artist: shazamAlias(artist) || artist};
+}
+function shazamQueryFor(m){
+  const {title,artist} = shazamRecording(m);
+  if (!shazamNorm(title) || !shazamNorm(artist)) return "";
+  const base = [m?.track?.trim() || title, artist].join(" ");
+  return base.replace(/\s+/g, " ").trim().slice(0, SHAZAM_MAX_QUERY);
+}
+// Keep only strict HTTPS www.shazam.com /song/<id>/ rows whose title AND artist
+// match the song. Select by match, not rank; keep every matching edition.
+// For an unordered upload pair, both credits must match on the same row.
+function shazamSongId(value){
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (url.origin !== 'https://www.shazam.com' || url.username || url.password) return null;
+  return url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?song\/([0-9]+)\/[^/]+\/?$/)?.[1];
+}
+function shazamValidResults(results, m, q = ""){
+  if (!Array.isArray(results)) return [];
+  const pinned = shazamSongId(q);
+  const recording = shazamRecording(m), wantArtist = shazamNorm(recording.artist);
+  const wantTitles = [m?.track, recording.title].map(shazamNorm).filter(Boolean);
+  if (!wantArtist || !wantTitles.length) return [];
+  const out = [], seen = new Set();
+  for (const r of results) {
+    if (!r || typeof r.url !== "string" || typeof r.title !== "string" || typeof r.artist !== "string") continue;
+    const id = shazamSongId(r.url);
+    if (!id || (pinned && pinned !== id)) continue;
+    if (seen.has(id) || (r.id != null && String(r.id) !== id)) continue;
+    const title = shazamNorm(r.title), artist = shazamNorm(shazamAlias(r.artist) || r.artist);
+    const direct = artist === wantArtist && wantTitles.includes(title);
+    const reverse = recording.reversible && title === wantArtist && artist === wantTitles[0];
+    if (!direct && !reverse) continue;
+    seen.add(id);
+    out.push({ url: r.url, id, title: String(r.title || ""), artist: String(r.artist || "") });
+  }
+  return out;
+}
+function shazamDiscoveryHtml(d){
+  if (!d) return "";
+  if (d.status === "searching") return '<div class="lyr-note">กำลังค้นหาเพลงบน Shazam… (ชื่อเพลง/ศิลปิน — ไม่ใช่เนื้อเพลง)</div>';
+  if (d.status === "error") return `<div class="lyr-note">ค้นหา Shazam ไม่สำเร็จ${d.error ? ` (${esc(d.error)})` : ""} · ลองใหม่หรือค้นหาด้วยชื่อเพลง</div>`;
+  if (d.loadingId) return `<div class="lyr-note">กำลังโหลดเนื้อเพลงจาก Shazam… (#${esc(d.loadingId)})</div>`;
+  if (!d.results.length) return '<div class="lyr-note">ไม่พบเพลงนี้บน Shazam</div>';
+  return '<div class="lyr-note">เลือกเพลงเพื่อโหลดเนื้อเพลงจาก Shazam</div>' + d.results.map(r =>
+    `<button type="button" class="lyr-cand" data-shazam="${esc(r.id)}" aria-current="${d.selected === r.id}"><b>${esc(r.title)}</b><span class="a">${esc(r.artist)}</span><span class="d">Shazam · #${esc(r.id)}</span></button>`).join("");
+}
+function clearShazamMatch(){
+  const old = lyrics.match;
+  lyrics.match = null;
+  if (old?.reqId) shazamPending[old.reqId]?.({ok:false, error:"cancelled"});
+  $("lyricsFind").setAttribute("data-match", "");
+}
+function cancelShazamSelection(){
+  const finder = lyrics.finder;
+  if (finder?.discovery?.loadingId) {
+    const {reqId} = finder.discovery;
+    finder.discovery = {...finder.discovery, loadingId:undefined};
+    shazamPending[reqId]?.({ok:false, error:"cancelled"});
+  }
+  clearShazamMatch();
+}
+function shazamStart(finder, s){
+  if (finder?.discovery) return;
+  const bridge = shazamBridge();
+  if (!bridge) return;                             // non-Mac / unpaired: no fallback
+  const meta = player.meta, q = finder?.q || "", query = shazamQueryFor(meta);
+  if (!query) return;
+  const requested = shazamSongId(q) || (/^[0-9]+$/.test(q) ? q : null);
+  const cached = meta?.shazam;
+  const pin = requested || String(cached?.id ?? shazamSongId(cached?.url) ?? "");
+  if (finder && !requested && lyrics.match?.query === query) {
+    finder.discovery = lyrics.match; // share even if playback lookup is still in flight
+    return;
+  }
+  const discovery = {status:"searching", query};
+  if (finder) finder.discovery = discovery;
+  else lyrics.match = discovery;
+  const finish = res => {
+    if (player.song !== s || (finder ? finder !== lyrics.finder : lyrics.match !== discovery)) return;
+    if (res?.ok) {
+      const results = shazamValidResults(res.results, player.meta, q).filter(r => !pin || r.id === pin);
+      // Exact credits can still describe several releases. Never use rank as a tie-breaker.
+      Object.assign(discovery, {status:"done", results, selected:results.length === 1 ? results[0].id : undefined});
+    } else Object.assign(discovery, {status:"error", error:res?.error || "unavailable"});
+    if (!finder) {
+      if (discovery.results?.length) $("lyricsFind").setAttribute("data-match", "Shazam");
+      else clearShazamMatch(); // allow a manual retry after errors or empty responses
+    }
+    if (lyrics.finder?.discovery === discovery) renderCandidates(lyrics.finder);
+    if (!finder && discovery.selected) shazamSelect(null, discovery.selected);
+    pushStateSoon();
+  };
+  // A previously verified edition need not be present in the current suggestion list.
+  if (cached?.url && pin === shazamSongId(cached.url) && cached.title && cached.artist) {
+    finish({ok:true, results:[cached]}); return;
+  }
+  const reqId = discovery.reqId = ++shazamReqSeq;
+  let timer = null;
+  const pending = new Promise(resolve => {
+    const settle = payload => {
+      if (timer !== null) { clearTimeout(timer); timer = null; }
+      if (shazamPending[reqId] === settle) delete shazamPending[reqId];
+      resolve(payload);
+    };
+    shazamPending[reqId] = settle;   // the native reply path clears the timeout too
+    timer = setTimeout(() => settle({ ok: false, error: "timeout" }), SHAZAM_TIMEOUT_MS);
+    try { bridge.postMessage({ cmd: "search", reqId, query }); }
+    catch { settle({ ok: false, error: "bridge" }); }
+  });
+  pending.then(finish);
+}
+// Selected verified row -> fetch that row's PUBLIC lyrics through the same native
+// bridge (a separate nonpersistent WebView on the Mac side, selected row only),
+// then reuse the existing import path: loadLyrics(null, null, {text, source:
+// "Shazam"}) -> PUT /lyrics/import -> displayLyrics + Whisper sync. Fail closed:
+// mismatch/empty/denied/stale leaves the finder and the current lyrics untouched.
+// Remote clients send only the selection id; the main screen resolves the row in
+// its own current finder and runs the native fetch.
+const SHAZAM_LYRICS_TIMEOUT_MS = 25000;
+function shazamSelect(finder, id){
+  // finder == null is the automatic playback selection: it reads the cached
+  // lyrics.match instead of an open finder and skips the finder-only UI.
+  const discovery = finder ? finder.discovery : lyrics.match;
+  if (!discovery || discovery.status !== "done" || discovery.loadingId) return;   // one fetch at a time
+  if (finder && (finder !== lyrics.finder || finder.selecting)) return;
+  const row = discovery.results.find(r => r.id === String(id));
+  if (!row) return;
+  const s = player.song; if (!s) return;
+  if (REMOTE) return remoteCmd("shazamSelect", {song: s.id, id: row.id});
+  const bridge = shazamBridge(); if (!bridge) return;
+  const reqId = ++shazamReqSeq;
+  const input = finder ? $("lyrQ").value : null;
+  if (finder) { clearShazamMatch(); finder.error = ""; }
+  // Loading belongs to the discovery being fetched (open finder or cached match).
+  const loading = {...discovery, reqId, selected:row.id, loadingId:row.id};
+  if (finder) { finder.discovery = loading; renderCandidates(finder); }
+  else lyrics.match = loading;
+  pushStateSoon();
+  let timer = null;
+  const pending = new Promise(resolve => {
+    const settle = payload => {
+      if (timer !== null) { clearTimeout(timer); timer = null; }
+      if (shazamPending[reqId] === settle) delete shazamPending[reqId];
+      resolve(payload);
+    };
+    shazamPending[reqId] = settle;   // the native reply path clears the timeout too
+    timer = setTimeout(() => settle({ ok: false, error: "timeout" }), SHAZAM_LYRICS_TIMEOUT_MS);
+    try { bridge.postMessage({ cmd: "lyrics", reqId, url: row.url, id: row.id }); }
+    catch { settle({ ok: false, error: "bridge" }); }
+  });
+  pending.then(res => {
+    // Identity also invalidates replies already queued before a same-song manual choice.
+    const current = finder ? finder.discovery : lyrics.match;
+    if (current !== loading || (finder && finder !== lyrics.finder) || player.song !== s) return;
+    loading.loadingId = undefined;
+    // The finder may have opened while the automatic fetch was in flight.
+    if (!finder && lyrics.finder?.discovery === loading) renderCandidates(lyrics.finder);
+    const text = res && res.ok && typeof res.text === "string" ? res.text.trim() : "";
+    if (!text || text.length > 30000 || res.id !== row.id || (input != null && $("lyrQ").value !== input) ||
+        shazamNorm(res.title) !== shazamNorm(row.title) || shazamNorm(res.artist) !== shazamNorm(row.artist)) {
+      if (finder) { finder.error = "โหลดเนื้อเพลงจาก Shazam ไม่ได้"; renderCandidates(finder); }
+      pushStateSoon(); return;
+    }
+    loadLyrics(null, null, { text, source: "Shazam", automatic: !finder, request: "shazam-" + reqId });
+  });
+}
+// === shazam-discovery-end ===
 async function findLyrics(q, first = false){
   const s = player.song;
   if (!s || $("lyricsSearch").hidden || lyrics.finder?.selecting) return;
   if (REMOTE) return remoteCmd("findLyrics", {song: s.id, q});
+  if (!first || q) cancelShazamSelection();
   lyrFindCtl?.abort();
   const ctl = lyrFindCtl = new AbortController();
   const finder = lyrics.finder = {q};
   renderCandidates(finder); pushStateSoon();
   try {
     const r = await api(`/api/songs/${s.id}/lyrics/candidates` + (q ? `?q=${encodeURIComponent(q)}` : ""), {signal: ctl.signal});
-    if (ctl.signal.aborted || finder !== lyrics.finder) return;
+    if (ctl.signal.aborted || finder !== lyrics.finder || player.song !== s) return;
     if (first && !$("lyrQ").value) $("lyrQ").value = finder.q = r.query;
     finder.result = r;
+    // The finder also lists guesses that automatic lookup rejected.
+    // Older servers don't report confidence, so keep their empty-list rule.
+    if (Array.isArray(r.items) && (!r.items.length || r.hasMatch === false)) shazamStart(finder, s);
   } catch (e) {
     if (ctl.signal.aborted || finder !== lyrics.finder) return;
     finder.error = e.message;
   }
   renderCandidates(finder); pushStateSoon();
 }
-function renderCandidates({result: r, error}){
+function renderCandidates(finder){
+  const {result: r, error, discovery} = finder;
   const box = $("lyrCands");
-  if (!r) { box.innerHTML = `<div class="lyr-note">${esc(error || "กำลังค้นหา…")}</div>`; return; }
-  const warning = r.errors?.length ? `<div class="lyr-note">⚠ ${esc(r.errors.join(", "))} · <span>เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง</span></div>` : "";
-  if (!r.items.length) { box.innerHTML = warning || '<div class="lyr-note">ไม่พบเนื้อเพลง ลองค้นหาด้วยชื่อเพลงหรือศิลปิน</div>'; return; }
-  const diff = (d) => { if (!r.duration || !d) return ""; const x = Math.round(d - r.duration);
-    return Math.abs(x) <= 3 ? '<span class="ok">ยาวเท่าเพลงนี้</span>' : `<span>${x > 0 ? "ยาวกว่า" : "สั้นกว่า"} ${fmt(Math.abs(x))}</span>`; };
-  box.innerHTML = warning + r.items.map(it => `<button class="lyr-cand" role="listitem" data-id="${esc(it.id)}">
+  if (!r && !discovery) { box.innerHTML = `<div class="lyr-note">${esc(error || "กำลังค้นหา…")}</div>`; return; }
+  const warning = r?.errors?.length ? `<div class="lyr-note">⚠ ${esc(r.errors.join(", "))} · <span>เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง</span></div>` : "";
+  let html = warning + shazamDiscoveryHtml(discovery);
+  if (r && r.items.length) {
+    const diff = (d) => { if (!r.duration || !d) return ""; const x = Math.round(d - r.duration);
+      return Math.abs(x) <= 3 ? '<span class="ok">ยาวเท่าเพลงนี้</span>' : `<span>${x > 0 ? "ยาวกว่า" : "สั้นกว่า"} ${fmt(Math.abs(x))}</span>`; };
+    html += r.items.map(it => `<button class="lyr-cand" role="listitem" data-id="${esc(it.id)}">
       <b>${esc(it.track)}</b><span class="d">${esc(it.source || "LRCLIB")} · ${it.timed ? "LRC" : "TXT"} ${it.duration ? fmt(it.duration) : ""}</span>
       <span class="a">${esc(it.artist)}${it.first ? ` · “${esc(it.first)}”` : ""}</span>${diff(it.duration)}</button>`).join("");
-  box.querySelectorAll(".lyr-cand").forEach(b => b.onclick = () => loadLyrics(null, b.dataset.id));
+  } else if (!discovery) {
+    html += '<div class="lyr-note">ไม่พบเนื้อเพลง ลองค้นหาด้วยชื่อเพลงหรือศิลปิน</div>';
+  }
+  box.innerHTML = html;
+  box.querySelectorAll(".lyr-cand[data-id]").forEach(b => b.onclick = () => loadLyrics(null, b.dataset.id));
+  box.querySelectorAll("[data-shazam]").forEach(b => b.onclick = () => shazamSelect(finder, b.dataset.shazam));
   if (error) box.prepend(document.createTextNode(error));
 }
 function renderLyrics(){
   const body = $("lyricsBody");
   lyrics.idx = -1; lyrics.cd = "";
   $("lyricSource").textContent = lyrics.source || "";
+  renderStatus(); // Lyrics can arrive or change after playback status polling stops.
   body.classList.toggle("finding", !lyrics.lines.length);
   if (lyrics.draft && !lyrics.lines.length) {
     $("offsetLabel").textContent = "";
@@ -2912,6 +3148,7 @@ function sendMix(){
 let lastView = "";
 function sharedView(){
   const view = {songId: player.song?.id, search, activeTab, libView, libraryVersion, wipePref,
+    shazamMatch: !!lyrics.match?.results?.length,
     importResult: lyrics.importResult, lrc: lyrics.lrc, draft: lyrics.draft, source: lyrics.source, finder: lyrics.finder, shift: lyrics.shift, base: lyrics.base,
     sync: lyrics.sync, syncState: lyrics.syncState?.state === "done" ? null : lyrics.syncState, conf: lyrics.conf};
   if (!hub.presence?.remotes) return;
@@ -2934,6 +3171,7 @@ function applyView(v){
   wipePref = v.wipePref;
   finishPaste(v.importResult);
   if (!player.song || v.lrc == null) return;
+  $("lyricsFind").setAttribute("data-match", v.shazamMatch ? "Shazam" : "");
   const changed = lyrics.lrc !== v.lrc || lyrics.source !== v.source || lyrics.draft?.text !== v.draft?.text;
   const finderChanged = !!lyrics.finder !== !!v.finder;
   const oldQuery = lyrics.finder?.q;
@@ -3022,6 +3260,7 @@ function handleCmd(cmd, a){
     if (cmd === "cc" && typeof a.on === "boolean" && video.cc != null) video.setCC(a.on);
     if (cmd === "openFinder") openFinder();
     if (cmd === "closeFinder") closeFinder();
+    if (cmd === "editLyricsQuery" && lyrics.finder && !lyrics.finder.selecting) cancelShazamSelection();
     if (cmd === "findLyrics" && lyrics.finder && typeof a.q === "string") {
       clearTimeout(findTimer); $("lyrQ").value = a.q.slice(0, 512);
       findLyrics(a.q.slice(0, 512));
@@ -3030,6 +3269,9 @@ function handleCmd(cmd, a){
       loadLyrics(null, null, {text: a.text, request: a.request});
     }
     if (cmd === "selectLyrics" && lyrics.finder?.result?.items.some(it => String(it.id) === String(a.id))) loadLyrics(null, a.id);
+    // Remote Shazam click: only the selection id travels; the main screen resolves
+    // the verified row in its own current finder and runs the native fetch.
+    if (cmd === "shazamSelect" && lyrics.finder) shazamSelect(lyrics.finder, a.id);
     if (cmd !== "lyrics" || !lyrics.lines.length) return;
     clearTimeout(nudgeOffset.t); nudgeOffset.t = setTimeout(saveOffset, 500);
     lyrics.offset = num(a.offset, -60, 60, 0); updateOffsetLabel(); lyrics.idx = -2;

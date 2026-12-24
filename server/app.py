@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import lyric_search as lookup
+from . import mac_provider
 from .pairing import COOKIE, REMEMBER, Pairing
 from .engine import CHUNK_SEC, PROFILES, SR, STEMS, Engine, Song, pipeline_of, profile_of
 
@@ -1024,7 +1025,7 @@ def lyrics_candidates(vid: str, q: str | None = None):
                       "duration": row.get("duration") or 0, "first": first[:60],
                       "source": lookup.source(row), "timed": bool(row.get("syncedLyrics"))})
     return {"query": q or next(iter(lookup.queries(meta)), ""), "duration": meta.get("duration") or 0,
-            "items": items, "errors": errors}
+            "items": items, "errors": errors, "hasMatch": any(confident for _, confident in ranked)}
 
 
 def clean_pasted_lyrics(text: str) -> str:
@@ -1048,9 +1049,18 @@ def clean_pasted_lyrics(text: str) -> str:
 
 class PastedLyrics(BaseModel):
     text: str = Field(min_length=1, max_length=30000)
+    # Bounded import source: user paste (default) or the native Shazam fallback.
+    source: Literal["Manual", "Shazam"] = "Manual"
+    automatic: bool = False  # playback may fill a miss, never replace a choice
 
 
 @app.put("/api/songs/{vid}/lyrics/import")
+def import_request(vid: str, body: PastedLyrics, request: Request):
+    if body.source == "Shazam" and not local_admin(request):
+        raise HTTPException(403, "Mac only")
+    return import_lyrics(vid, body)
+
+
 def import_lyrics(vid: str, body: PastedLyrics):
     """Save user-supplied lyrics."""
     d = LIBRARY / check_vid(vid)
@@ -1062,7 +1072,7 @@ def import_lyrics(vid: str, body: PastedLyrics):
     if not text or re.match(r"https?://", text, re.I) or not re.sub(r"\[.*?\]", "", text).strip():
         raise HTTPException(400, "กรุณาวางเนื้อเพลง")
     timed = bool(parse_lrc(text))
-    data = {"found": True, "source": "Manual", "imported": True,
+    data = {"found": True, "source": body.source, "imported": True,
             "title": meta.get("track") or meta.get("title", ""), "artist": meta.get("artist", ""),
             "lrc": text if timed else "", "offset": 0, "shift": None}
     if not timed:
@@ -1070,13 +1080,23 @@ def import_lyrics(vid: str, body: PastedLyrics):
     if text != original:
         data["originalPaste"] = original
     with engine.cv:
-        save_lyrics(d / "lyrics.json", data)
+        cache = d / "lyrics.json"
+        if body.automatic and cache.exists():
+            latest = json.loads(cache.read_text("utf-8"))
+            if latest.get("plain") or latest.get("lrc"):
+                raise HTTPException(409, "Lyrics already selected")
+        save_lyrics(cache, data)
         engine.refresh_lyrics_language(vid, d, text, meta.get("n_chunks", 0) if meta.get("complete") else 0)
     return data
 
 
 @app.get("/api/songs/{vid}/lyrics")
-def lyrics(vid: str, q: str | None = None, id: str | None = None):
+def lyrics_request(vid: str, request: Request, q: str | None = None, id: str | None = None):
+    local = local_admin(request) and request.headers.get('sec-fetch-site') == 'same-origin'
+    return lyrics(vid, q, id, allow_helper=local)
+
+
+def lyrics(vid: str, q: str | None = None, id: str | None = None, *, allow_helper=False):
     d = LIBRARY / check_vid(vid)
     meta = read_meta(d)
     if not meta:
@@ -1107,6 +1127,20 @@ def lyrics(vid: str, q: str | None = None, id: str | None = None):
             best = row
             break
     if not best or not (best.get("syncedLyrics") or best.get("plainLyrics")):
+        if allow_helper and not q and id is None:
+            extra = mac_provider.fallback(ROOT, vid, meta, offline=bool(errors))
+            if extra:
+                text = extra.pop('text').strip()
+                if text and not re.match(r'https?://', text, re.I) and re.sub(r'\[.*?\]', '', text).strip():
+                    result = dict(extra, found=True, lrc='', offset=0, shift=None)
+                    result['lrc' if parse_lrc(text) else 'plain'] = text
+                    with engine.cv:
+                        latest = json.loads(cache.read_text('utf-8')) if cache.exists() else {}
+                        if latest.get('lrc') or latest.get('plain'):
+                            return latest
+                        if read_meta(d) == meta:
+                            save_lyrics(cache, result)
+                            return result
         # Do not cache a miss or a network outage. The UI can still request local transcription.
         return {"found": False, "errors": errors, "retryWithVocals": not words and not q and id is None}
     result = {"found": True, "source": lookup.source(best), "id": best["id"],
@@ -1114,11 +1148,12 @@ def lyrics(vid: str, q: str | None = None, id: str | None = None):
               "lrc": best.get("syncedLyrics") or "", "offset": 0, "shift": None}
     if not result["lrc"]:
         result["plain"] = best["plainLyrics"]
-    if not q and id is None and cache.exists():
-        latest = json.loads(cache.read_text("utf-8"))
-        if latest != old and (latest.get("lrc") or latest.get("plain")):
-            return latest
-    save_lyrics(cache, result)
+    with engine.cv:
+        if not q and id is None and cache.exists():
+            latest = json.loads(cache.read_text("utf-8"))
+            if latest != old and (latest.get("lrc") or latest.get("plain")):
+                return latest
+        save_lyrics(cache, result)
     if id is not None:
         remember_artist(meta, best)
     return result
@@ -1418,11 +1453,12 @@ def lyrics_sync(vid: str, fallback: bool = False, since: int = 0):
             if aligned:
                 lrc = lookup.timed_text(zip(aligned["starts"], (line for _, line in lines)))
                 # A manual choice made while alignment was running takes precedence.
-                if json.loads(cache.read_text("utf-8")) != lyr:
-                    return {"state": "changed"}
-                aligned["version"] = version
-                lyr.update(lrc=lrc, aligned=aligned)
-                save_lyrics(cache, lyr)
+                with engine.cv:
+                    if json.loads(cache.read_text("utf-8")) != lyr:
+                        return {"state": "changed"}
+                    aligned["version"] = version
+                    lyr.update(lrc=lrc, aligned=aligned)
+                    save_lyrics(cache, lyr)
                 return {"state": "done", "lyrics": lyr}
             if lyr.get("imported"):
                 # Keep the chosen words visible even if Whisper cannot time them.
